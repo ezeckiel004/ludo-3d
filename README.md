@@ -4,6 +4,9 @@ Jeu de Ludo 3D multijoueur, en français, avec plateau en bois verni, pions en r
 
 Aucun bouton factice, aucune donnée simulée : le serveur tire le dé, valide chaque coup, calcule les récompenses et limite les requêtes.
 
+- **Jouer en ligne** : <https://ludo-3d-theta.vercel.app>
+- **Dépôt GitHub** : <https://github.com/ezeckiel004/ludo-3d>
+
 ---
 
 ## Sommaire
@@ -146,7 +149,7 @@ Toutes les entrées sont validées avec Zod. Les erreurs sont renvoyées en fran
 Prérequis : Node.js 20+ (testé avec Node 24), npm, un projet Neon (gratuit).
 
 ```bash
-git clone <url-du-depot> ludo-3d
+git clone https://github.com/ezeckiel004/ludo-3d.git ludo-3d
 cd ludo-3d
 npm install
 cp .env.example .env.local
@@ -165,7 +168,7 @@ Ouvre http://localhost:3000. Les modes local et contre l'ordinateur fonctionnent
 | `DATABASE_URL` | oui (en ligne) | Chaîne Neon **groupée** (`-pooler`), utilisée par l'application |
 | `DATABASE_URL_UNPOOLED` | oui (migrations) | Chaîne Neon **directe**, utilisée par Drizzle Kit |
 | `BETTER_AUTH_SECRET` | oui (comptes) | Secret de 32+ octets : `openssl rand -base64 32` |
-| `BETTER_AUTH_URL` | oui | URL publique de l'application (ex. `https://ludo-3d.vercel.app`) |
+| `BETTER_AUTH_URL` | oui | URL publique de l'application (ex. `https://ludo-3d-theta.vercel.app`) |
 | `NEXT_PUBLIC_APP_URL` | recommandé | Même URL, pour les liens de partage |
 
 Ne versionne jamais `.env.local` ni aucun secret. Sur Vercel, ajoute ces variables dans **Project Settings → Environment Variables** (Production et Preview). `BETTER_AUTH_URL` et `NEXT_PUBLIC_APP_URL` doivent correspondre à l'URL publique finale.
