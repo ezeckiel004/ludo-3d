@@ -87,6 +87,8 @@ export interface GameState {
   events: GameEvent[];
   /** Horodatage serveur (ms) avant lequel un coup unique ne doit pas être joué. */
   autoMoveAt?: number | null;
+  /** Horodatage serveur (ms) de fin du tour en ligne (30 s). */
+  turnDeadline?: number | null;
 }
 
 export interface PlayerConfig {

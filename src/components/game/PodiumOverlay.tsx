@@ -5,7 +5,7 @@ import dynamic from 'next/dynamic';
 import { motion } from 'framer-motion';
 import { ArrowLeft, Coins, Medal, RefreshCw, RotateCcw, Sparkles, Star, Trophy } from 'lucide-react';
 import { COLOR_HEX, COLOR_NAMES, COLOR_SYMBOLS, type Color } from '@/game/constants';
-import { levelProgress, type RewardSummary } from '@/lib/catalog';
+import { getAchievement, levelProgress, type RewardSummary } from '@/lib/catalog';
 import { formatNumber, placementLabel } from '@/lib/format';
 import { sound } from '@/lib/sound';
 import type { PionSkin } from '@/lib/catalog';
@@ -194,7 +194,7 @@ function RewardPanel({ reward, reduced }: { reward: RewardSummary; reduced: bool
         <div className="mt-3 flex flex-wrap gap-2">
           {reward.newAchievements.map((id) => (
             <span key={id} className="inline-flex items-center gap-1.5 rounded-full border border-gold/40 bg-gold/15 px-3 py-1 text-xs font-bold text-gold">
-              <Sparkles className="h-3 w-3" /> Succès : {id}
+              <Sparkles className="h-3 w-3" /> Succès : {getAchievement(id)?.name ?? id}
             </span>
           ))}
         </div>
