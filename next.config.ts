@@ -1,8 +1,15 @@
 import type { NextConfig } from 'next';
 
+// Origines de développement supplémentaires (ex. aperçu distant), séparées par des virgules.
+const allowedDevOrigins = (process.env.ALLOWED_DEV_ORIGINS ?? '')
+  .split(',')
+  .map((origin) => origin.trim())
+  .filter(Boolean);
+
 const nextConfig: NextConfig = {
   transpilePackages: ['three'],
   poweredByHeader: false,
+  ...(allowedDevOrigins.length > 0 ? { allowedDevOrigins } : {}),
   async headers() {
     return [
       {
