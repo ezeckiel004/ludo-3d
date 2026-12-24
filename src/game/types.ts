@@ -1,0 +1,112 @@
+import type { BotDifficulty, Color } from './constants';
+
+export interface PawnState {
+  id: number;
+  /** -1 = base, 0..50 = piste, 51..55 = couloir final, 56 = arrivée. */
+  pos: number;
+}
+
+export interface PlayerState {
+  color: Color;
+  name: string;
+  isBot: boolean;
+  botDifficulty?: BotDifficulty;
+  pawns: PawnState[];
+  captures: number;
+  pawnsFinished: number;
+  pawnsLost: number;
+}
+
+export type GamePhase = 'roll' | 'move' | 'finished';
+
+export interface CaptureRef {
+  color: Color;
+  pawnId: number;
+}
+
+export interface LegalMove {
+  color: Color;
+  pawnId: number;
+  from: number;
+  to: number;
+  /** Progression case par case, de la position de départ à l'arrivée. */
+  path: number[];
+  captures: CaptureRef[];
+  finished: boolean;
+  entered: boolean;
+}
+
+export type GameEvent =
+  | { seq: number; type: 'roll'; color: Color; dice: number; cancelled?: boolean }
+  | {
+      seq: number;
+      type: 'move';
+      color: Color;
+      pawnId: number;
+      from: number;
+      to: number;
+      path: number[];
+      captures: CaptureRef[];
+      finished: boolean;
+      entered: boolean;
+    }
+  | { seq: number; type: 'capture'; color: Color; pawnId: number; byColor: Color; byPawnId: number }
+  | { seq: number; type: 'finish'; color: Color; pawnId: number }
+  | { seq: number; type: 'no_move'; color: Color; dice: number }
+  | { seq: number; type: 'triple_six'; color: Color }
+  | {
+      seq: number;
+      type: 'pass';
+      fromColor: Color;
+      toColor: Color | null;
+      reason: 'normal' | 'no_move' | 'triple_six' | 'timeout';
+    }
+  | { seq: number; type: 'bonus'; color: Color; reason: 'six' | 'capture' | 'finish' }
+  | { seq: number; type: 'game_over'; ranking: Color[] };
+
+export interface GameState {
+  players: PlayerState[];
+  /** Index dans players. */
+  turn: number;
+  phase: GamePhase;
+  dice: number | null;
+  lastRoll: number | null;
+  /** Nombre de 6 consécutifs depuis le début de la chaîne de lancers. */
+  sixStreak: number;
+  /** Couleurs dans l'ordre d'arrivée (1er, 2e, 3e…). */
+  rankOrder: Color[];
+  turnNumber: number;
+  nextEventSeq: number;
+  events: GameEvent[];
+  /** Horodatage serveur (ms) avant lequel un coup unique ne doit pas être joué. */
+  autoMoveAt?: number | null;
+}
+
+export interface PlayerConfig {
+  color: Color;
+  name?: string;
+  isBot?: boolean;
+  botDifficulty?: BotDifficulty;
+}
+
+export interface MoveResult {
+  state: GameState;
+  move: LegalMove;
+}
+
+export type GameErrorCode =
+  | 'BAD_PHASE'
+  | 'NOT_YOUR_TURN'
+  | 'BAD_DICE'
+  | 'ILLEGAL_MOVE'
+  | 'GAME_OVER'
+  | 'BAD_CONFIG';
+
+export class GameError extends Error {
+  code: GameErrorCode;
+  constructor(code: GameErrorCode, message: string) {
+    super(message);
+    this.name = 'GameError';
+    this.code = code;
+  }
+}

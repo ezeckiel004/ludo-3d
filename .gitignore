@@ -1,0 +1,28 @@
+# Dépendances
+node_modules/
+.pnp/
+.pnp.js
+
+# Next.js
+.next/
+out/
+next-env.d.ts
+
+# Environnement — ne jamais versionner de secret
+.env
+.env.local
+.env.*.local
+.env.vercel
+.vercel/
+
+# Tests
+coverage/
+playwright-report/
+test-results/
+blob-report/
+
+# Divers
+.DS_Store
+*.log
+*.tsbuildinfo
+drizzle/meta/_journal.json.bak
