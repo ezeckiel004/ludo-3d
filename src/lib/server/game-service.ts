@@ -319,7 +319,6 @@ function prepareInitialState(room: RoomRow, rows: PlayerRow[], now: number): { s
   }
   const state = createInitialState(configs, {
     mode: rules.mode,
-    captureToFinish: rules.captureToFinish,
     blockade: rules.blockade,
   });
   if (seats) state.seats = seats;

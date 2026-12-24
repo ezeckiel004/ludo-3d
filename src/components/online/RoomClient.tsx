@@ -249,9 +249,6 @@ function Lobby({
               <span className={`chip px-3 py-1 ${room.rules.mode === 'african' ? 'border-gold/45 text-gold' : ''}`}>
                 {RULESET_LABELS[room.rules.mode]}
               </span>
-              {room.rules.mode === 'african' && room.rules.captureToFinish && (
-                <span className="chip px-3 py-1">Capture → arrivée</span>
-              )}
               {room.rules.mode === 'african' && room.rules.blockade && (
                 <span className="chip px-3 py-1">Barrages</span>
               )}

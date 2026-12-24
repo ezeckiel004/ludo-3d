@@ -420,19 +420,18 @@ export interface LeaderboardEntry {
   isMe: boolean;
 }
 
-/** Règles d'un salon (les options ne concernent que le mode africain). */
+/** Règles d'un salon (l'option barrage ne concerne que le mode africain). */
 export interface RoomRules {
   mode: RulesetId;
-  captureToFinish: boolean;
   blockade: boolean;
 }
 
-export const CLASSIC_ROOM_RULES: RoomRules = { mode: 'classic', captureToFinish: false, blockade: false };
-export const AFRICAN_ROOM_RULES: RoomRules = { mode: 'african', captureToFinish: false, blockade: false };
+export const CLASSIC_ROOM_RULES: RoomRules = { mode: 'classic', blockade: false };
+export const AFRICAN_ROOM_RULES: RoomRules = { mode: 'african', blockade: false };
 
 export function normalizeRoomRules(rules?: Partial<GameRules> | Partial<RoomRules> | null): RoomRules {
   if (rules?.mode === 'african') {
-    return { mode: 'african', captureToFinish: Boolean(rules.captureToFinish), blockade: Boolean(rules.blockade) };
+    return { mode: 'african', blockade: Boolean(rules.blockade) };
   }
   return { ...CLASSIC_ROOM_RULES };
 }

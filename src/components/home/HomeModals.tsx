@@ -467,15 +467,6 @@ function RulesFields({ rules, onChange }: { rules: RoomRules; onChange: (rules: 
             </Link>
           </p>
           <label className="flex items-start justify-between gap-3">
-            <span className="text-xs leading-snug text-ivory/75">Le pion qui capture file à l’arrivée</span>
-            <input
-              type="checkbox"
-              className="mt-0.5 h-4 w-4 shrink-0 accent-[#F5C451]"
-              checked={rules.captureToFinish}
-              onChange={(e) => onChange({ ...rules, captureToFinish: e.target.checked })}
-            />
-          </label>
-          <label className="flex items-start justify-between gap-3">
             <span className="text-xs leading-snug text-ivory/75">Deux pions de même couleur forment un barrage</span>
             <input
               type="checkbox"
@@ -493,7 +484,7 @@ function RulesFields({ rules, onChange }: { rules: RoomRules; onChange: (rules: 
 export function OnlineModal({ onClose, onJoined }: { onClose: () => void; onJoined: (code: string) => void }) {
   const [tab, setTab] = useState<'create' | 'join'>('create');
   const [maxPlayers, setMaxPlayers] = useState(4);
-  const [rules, setRules] = useState<RoomRules>({ mode: 'classic', captureToFinish: false, blockade: false });
+  const [rules, setRules] = useState<RoomRules>({ mode: 'classic', blockade: false });
   const [code, setCode] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -617,7 +608,7 @@ export function SoloModal({
   const [players, setPlayers] = useState(2);
   const [difficulty, setDifficulty] = useState<BotDifficulty>('medium');
   const [pseudo, setPseudo] = useState('Toi');
-  const [rules, setRules] = useState<RoomRules>({ mode: 'classic', captureToFinish: false, blockade: false });
+  const [rules, setRules] = useState<RoomRules>({ mode: 'classic', blockade: false });
 
   const africanTeams = rules.mode === 'african' && players === 2;
   const colors: Color[] = africanTeams

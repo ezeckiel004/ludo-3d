@@ -2,17 +2,15 @@ import type { BotDifficulty, Color } from './constants';
 
 export type RulesetId = 'classic' | 'african';
 
-/** Règles d'une partie. Les options ne s'appliquent qu'au mode « Règles africaines ». */
+/** Règles d'une partie. L'option ne s'applique qu'au mode « Règles africaines ». */
 export interface GameRules {
   mode: RulesetId;
-  /** Le pion qui capture file à l'arrivée (sauf capture dans un couloir adverse). */
-  captureToFinish?: boolean;
   /** Deux pions de même couleur sur une case forment un barrage infranchissable. */
   blockade?: boolean;
 }
 
-export const CLASSIC_RULES: GameRules = { mode: 'classic', captureToFinish: false, blockade: false };
-export const AFRICAN_DEFAULT_RULES: GameRules = { mode: 'african', captureToFinish: false, blockade: false };
+export const CLASSIC_RULES: GameRules = { mode: 'classic', blockade: false };
+export const AFRICAN_DEFAULT_RULES: GameRules = { mode: 'african', blockade: false };
 
 export interface PawnState {
   id: number;
@@ -143,6 +141,11 @@ export interface GameState {
   dicePair?: [number, number] | null;
   /** Mode africain : dernière paire de dés affichée. */
   lastPair?: [number, number] | null;
+  /**
+   * Mode africain : pion déjà déplacé avec un seul dé lors du lancer en cours.
+   * Il ne peut pas jouer le dé restant (un autre pion doit le jouer).
+   */
+  singleDiePawn?: number | null;
   /** Mode africain à 2 joueurs : correspondance place de salon → couleur moteur. */
   seats?: SeatRef[];
 }

@@ -137,7 +137,7 @@ export const rooms = pgTable(
     rules: jsonb('rules')
       .$type<GameRules>()
       .notNull()
-      .default({ mode: 'classic', captureToFinish: false, blockade: false }),
+      .default({ mode: 'classic', blockade: false }),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
     startedAt: timestamp('started_at', { withTimezone: true }),

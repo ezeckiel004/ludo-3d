@@ -370,18 +370,6 @@ function RulesPicker({ rules, onChange }: { rules: RoomRules; onChange: (rules: 
           </p>
           <label className="flex items-start justify-between gap-3">
             <span className="text-xs leading-snug text-ivory/75">
-              Le pion qui capture file à l’arrivée
-              <span className="block text-[0.68rem] text-ivory/45">Ne s’applique pas dans un couloir adverse.</span>
-            </span>
-            <input
-              type="checkbox"
-              className="mt-0.5 h-4 w-4 shrink-0 accent-[#F5C451]"
-              checked={rules.captureToFinish}
-              onChange={(e) => onChange({ ...rules, captureToFinish: e.target.checked })}
-            />
-          </label>
-          <label className="flex items-start justify-between gap-3">
-            <span className="text-xs leading-snug text-ivory/75">
               Deux pions de même couleur forment un barrage
               <span className="block text-[0.68rem] text-ivory/45">Les adversaires ne peuvent ni passer ni capturer.</span>
             </span>
@@ -410,7 +398,7 @@ function LocalSetup({
   const [players, setPlayers] = useState(2);
   const [difficulty, setDifficulty] = useState<BotDifficulty>('medium');
   const [names, setNames] = useState<string[]>(['', '', '', '']);
-  const [rules, setRules] = useState<RoomRules>({ mode: 'classic', captureToFinish: false, blockade: false });
+  const [rules, setRules] = useState<RoomRules>({ mode: 'classic', blockade: false });
 
   const africanTeams = rules.mode === 'african' && players === 2;
   const preview = useMemo(() => {

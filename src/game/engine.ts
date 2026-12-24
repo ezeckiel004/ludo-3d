@@ -32,10 +32,9 @@ const MAX_EVENTS = 80;
 
 export function normalizeRules(rules?: GameRules | null): Required<GameRules> {
   const mode = rules?.mode === 'african' ? 'african' : 'classic';
-  if (mode === 'classic') return { mode: 'classic', captureToFinish: false, blockade: false };
+  if (mode === 'classic') return { mode: 'classic', blockade: false };
   return {
     mode: 'african',
-    captureToFinish: Boolean(rules?.captureToFinish),
     blockade: Boolean(rules?.blockade),
   };
 }
@@ -333,10 +332,12 @@ function africanMoveId(kind: MoveKind, pawnId: number, diceMask: number, backwar
 function africanMovesForPawn(state: GameState, player: PlayerState, pawn: PawnState, options: DiceOption[]): LegalMove[] {
   const moves: LegalMove[] = [];
   const color = player.color;
-  const rules = rulesOf(state);
   if (pawn.pos === FINISH_POSITION) return moves;
   // Pion bloqué dans un couloir adverse : seule la libération par double 6 est possible.
   if (pawn.lane != null) return moves;
+  // Un même pion ne joue pas les deux dés séparés : après un déplacement avec un seul dé,
+  // il ne peut plus être choisi pour le dé restant (un autre pion doit jouer ce dé).
+  if (state.singleDiePawn != null && pawn.id === state.singleDiePawn) return moves;
 
   for (const opt of options) {
     const steps = opt.total;
@@ -405,17 +406,11 @@ function africanMovesForPawn(state: GameState, player: PlayerState, pawn: PawnSt
       const lastTrack = Math.min(50, forwardTo);
       const blockedTrack = lastTrack > pawn.pos ? trackPathBlocked(pawn.pos + 1, lastTrack) : false;
       if (!blockedTrack) {
-        let to = forwardTo;
-        let finished = to === FINISH_POSITION;
+        const to = forwardTo;
+        const finished = to === FINISH_POSITION;
         const captures = to === FINISH_POSITION ? [] : getCapturesAt(state, player, to, color, to > 50 ? color : null);
         const path: number[] = [];
         for (let p = pawn.pos; p <= forwardTo; p += 1) path.push(p);
-        // Option 11 : le pion qui capture file à l'arrivée (hors couloir adverse, donc ici oui).
-        if (rules.captureToFinish && captures.length > 0 && !finished) {
-          to = FINISH_POSITION;
-          finished = true;
-          path.push(FINISH_POSITION);
-        }
         moves.push({
           id: africanMoveId('move', pawn.id, opt.mask, false, null, to),
           color,
@@ -484,13 +479,7 @@ function africanMovesForPawn(state: GameState, player: PlayerState, pawn: PawnSt
         if (captures.length > 0) {
           const path: number[] = [];
           for (let p = pawn.pos; p >= backTo; p -= 1) path.push(p);
-          let to = backTo;
-          let finished = false;
-          if (rules.captureToFinish) {
-            to = FINISH_POSITION;
-            finished = true;
-            path.push(FINISH_POSITION);
-          }
+          const to = backTo;
           moves.push({
             id: africanMoveId('move', pawn.id, opt.mask, true, null, to),
             color,
@@ -499,7 +488,7 @@ function africanMovesForPawn(state: GameState, player: PlayerState, pawn: PawnSt
             to,
             path,
             captures,
-            finished,
+            finished: false,
             entered: false,
             diceMask: opt.mask,
             kind: 'move',
@@ -611,6 +600,7 @@ function fullRanking(state: GameState, fromIndex: number): void {
   state.autoMoveAt = null;
   state.diceValues = null;
   state.dicePair = null;
+  state.singleDiePawn = null;
   pushEvent(state, { type: 'game_over', ranking: [...state.rankOrder] });
 }
 
@@ -621,6 +611,7 @@ function passTurn(state: GameState, reason: 'normal' | 'no_move' | 'triple_six' 
   state.sixStreak = 0;
   state.diceValues = null;
   state.dicePair = null;
+  state.singleDiePawn = null;
 
   if (state.rankOrder.length >= state.players.length - 1) {
     pushEvent(state, { type: 'pass', fromColor: from.color, toColor: null, reason });
@@ -655,6 +646,7 @@ function applyAfricanRoll(previous: GameState, dice: number, secondDice?: number
   }
 
   const state = cloneState(previous);
+  state.singleDiePawn = null;
   const player = currentPlayer(state);
   const pair: [number, number] = [dice, secondDice];
   const total = dice + secondDice;
@@ -754,6 +746,7 @@ function applyAfricanMove(previous: GameState, move: LegalMove): MoveResult {
     state.dice = null;
     state.diceValues = null;
     state.dicePair = null;
+    state.singleDiePawn = null;
     state.autoMoveAt = null;
     state.turnDeadline = state.turnDeadline ?? null;
     pushEvent(state, {
@@ -797,6 +790,8 @@ function applyAfricanMove(previous: GameState, move: LegalMove): MoveResult {
   if (move.diceMask === 1) remaining = values.slice(1);
   else if (move.diceMask === 2) remaining = [values[0]!];
   else remaining = [];
+  // Le pion déplacé avec un seul dé ne peut pas jouer le dé restant.
+  state.singleDiePawn = remaining.length > 0 && move.diceMask !== 3 ? pawnId : null;
   state.autoMoveAt = null;
 
   pushEvent(state, {
@@ -879,6 +874,7 @@ function applyAfricanMove(previous: GameState, move: LegalMove): MoveResult {
 
   state.dice = null;
   state.diceValues = null;
+  state.singleDiePawn = null;
   const doubleSix = state.dicePair != null && state.dicePair[0] === 6 && state.dicePair[1] === 6;
   state.dicePair = null;
   if (doubleSix) {

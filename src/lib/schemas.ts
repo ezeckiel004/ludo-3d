@@ -13,7 +13,6 @@ export const emptySchema = z.object({});
 
 export const roomRulesSchema = z.object({
   mode: z.enum(['classic', 'african']),
-  captureToFinish: z.boolean().optional(),
   blockade: z.boolean().optional(),
 });
 

@@ -35,7 +35,7 @@ Aucun bouton factice, aucune donnée simulée : le serveur tire le dé, valide c
 - **Chronomètre de 30 s par tour** vérifié côté serveur à partir d'horodatages : coup automatique à l'expiration. Après 3 tours manqués, un bot remplace le joueur jusqu'à son retour (reprise manuelle ou retour après plus de 8 s d'absence).
 - **Invité en un clic** (cookie `httpOnly` `ludo_guest`, jeton haché en base) et **compte facultatif** avec Better Auth (e-mail + mot de passe) pour retrouver sa progression sur plusieurs appareils. La progression de l'invité est fusionnée dans le compte à la première connexion.
 - **Progression** : XP, niveaux, pièces virtuelles, cosmétiques (pions, dés, plateaux), récompense quotidienne avec série, six succès, classement des parties en ligne.
-- **Deux règles au choix** : Ludo classique ou Règles africaines (règles 1 à 13 ci-dessous, options de salon « le pion qui capture file à l'arrivée » et « barrage »). Écran **Règles** complet sur `/regles`.
+- **Deux règles au choix** : Ludo classique ou Règles africaines (règles 1 à 13 ci-dessous, option de salon « barrage »). Écran **Règles** complet sur `/regles`.
 - **Caméra selon la couleur** : la base du joueur est toujours en bas de l'écran, la caméra tourne autour du plateau sans changer les positions logiques. En duel, cadrage depuis la couleur principale (rouge ou vert). Vue conservée au rechargement, bouton **Recentrer**, **vue de dessus** orientée vers le joueur, rotation douce vers le joueur actif en local (désactivable dans les options).
 - **3D et animations** : dé qui roule et s'arrête sur la face serveur (deux dés en mode africain, avec addition ou répartition des valeurs), pions qui sautent avec écrasement/étirement, captures avec particules et secousse de caméra, gerbe à l'arrivée, feux d'artifice, podium 3D, confettis, coffre, barre d'XP animée.
 - **Mobile d'abord** dès 360 px, qualité 3D automatique (résolution, ombres, effets), respect de « réduire les animations », sons et musique synthétisés en Web Audio, vibrations, PWA installable.
@@ -64,18 +64,18 @@ Choisies à la création du salon ou de la partie (en ligne, local, bots). Le d�
 1. De 2 à 4 joueurs, 4 pions par couleur. À 2 joueurs, chaque joueur contrôle deux couleurs opposées en diagonale (8 pions) : rouge + jaune contre vert + bleu.
 2. Deux dés, tirés par le serveur.
 3. Un 6 sur un dé est nécessaire pour sortir un pion de la base.
-4. Les deux valeurs se répartissent sur deux pions ou s'additionnent sur un seul.
+4. Les deux valeurs se répartissent sur deux pions différents (un dé par pion) ou s'additionnent sur un seul. Un même pion ne fait qu'une action par lancer : un pion qui capture avec un dé ne peut pas avancer avec l'autre dé ; un autre pion doit jouer ce dé, sinon on avance avec la somme.
 5. Un double 6 permet de rejouer ; la règle classique des trois 6 ne s'applique pas.
 6. Un pion capturé retourne à sa base.
 7. La capture est possible partout, y compris sur les cases sûres : les étoiles ne sont pas affichées dans ce mode.
 8. Capture par derrière : un pion peut reculer d'une valeur d'un dé (ou de la somme), uniquement pour capturer, sans jamais repasser derrière sa case de départ.
 9. Couloir final adverse : un pion peut y entrer uniquement pour capturer, avec le compte exact depuis la piste. Il y reste bloqué jusqu'à ce que son propriétaire obtienne un double 6 en un seul lancer ; ce double 6 le fait ressortir à l'entrée du couloir et redonne un lancer. Un pion bloqué peut être capturé par le propriétaire du couloir.
 10. Dans son propre couloir final, un pion ne recule jamais et doit atteindre l'arrivée avec le nombre exact.
-11. Option de salon : le pion qui capture file à l'arrivée (hors capture dans un couloir adverse).
+11. Une capture, par l'avant ou par l'arrière, ne mène pas à l'arrivée : le pion s'arrête sur la case de capture et continue ensuite son parcours normalement.
 12. Option de salon : deux pions de même couleur sur la même case forment un barrage que les adversaires ne peuvent ni traverser, ni arrêter, ni capturer.
 13. Le premier joueur (ou la première équipe) à rentrer tous ses pions gagne. À 3–4 joueurs, la partie continue pour attribuer les places suivantes, comme en classique.
 
-Les bots appliquent ces règles (sorties, addition/répartition des dés, captures, reculs, couloirs adverses, barrage et option de salon).
+Les bots appliquent ces règles (sorties, addition/répartition des dés, captures, reculs, couloirs adverses et barrage).
 
 ## Stack technique
 
@@ -284,6 +284,6 @@ Tout est calculé et attribué **par le serveur**, une seule fois, à la fin d'u
 - **Invité** : la progression d'un invité est liée au navigateur (cookie). Vider les cookies la perd ; créer un compte permet de la conserver.
 - **Classement** : les invités ayant terminé des parties en ligne y figurent avec leur pseudo ; les comptes ne sont pas mis en avant autrement.
 - **Accessibilité** : les symboles de couleur sont présents sur les pions et l'interface ; le plateau 3D reste un jeu visuel.
-- **Règles africaines, interprétations** : à 3–4 joueurs, le premier qui rentre tous ses pions gagne mais la partie continue pour les places suivantes ; la libération d'un pion bloqué par double 6 ne s'applique qu'aux pions de la couleur dont c'est le tour ; le barrage bloque les adversaires (passage, arrêt et capture) mais pas les pions de la même équipe ; un pion dans le couloir adverse ne peut être capturé que par le propriétaire du couloir ; l'option « file à l'arrivée » s'applique aussi à une capture dans son propre couloir.
+- **Règles africaines, interprétations** : à 3–4 joueurs, le premier qui rentre tous ses pions gagne mais la partie continue pour les places suivantes ; la libération d'un pion bloqué par double 6 ne s'applique qu'aux pions de la couleur dont c'est le tour ; le barrage bloque les adversaires (passage, arrêt et capture) mais pas les pions de la même équipe ; un pion dans le couloir adverse ne peut être capturé que par le propriétaire du couloir ; un même pion ne joue jamais les deux dés séparés (capture puis avancée) : un autre pion doit jouer le dé restant, sinon la somme des deux dés s'applique.
 - **Bots en mode africain** : ils jouent légalement mais avec une heuristique simple (pas de recherche profonde), surtout en difficile.
 - **Caméra** : le cadrage automatique est calculé pour un plateau entier visible ; en vue de dessus sur les petits écrans, le coin supérieur du plateau peut passer sous la barre des joueurs.

@@ -50,7 +50,7 @@ const AFRICAN_RULES: Array<{ n: number; title: string; text: string; icon?: Reac
   {
     n: 4,
     title: 'Répartition des dés',
-    text: 'Les deux valeurs se répartissent sur deux pions différents (un dé par pion) ou s’additionnent sur un seul pion. Tous les coups possibles sont affichés en bas de l’écran, avec le dé ou la somme utilisés.',
+    text: 'Les deux valeurs se répartissent sur deux pions différents (un dé par pion) ou s’additionnent sur un seul pion. Un même pion ne fait qu’une action par lancer : un pion qui capture avec un dé ne peut pas avancer avec l’autre dé, un autre pion doit jouer ce dé. S’il n’y a pas d’autre pion jouable, on avance avec la somme des deux dés. Tous les coups possibles sont affichés en bas de l’écran, avec le dé ou la somme utilisés.',
   },
   {
     n: 5,
@@ -86,8 +86,8 @@ const AFRICAN_RULES: Array<{ n: number; title: string; text: string; icon?: Reac
   },
   {
     n: 11,
-    title: 'Option de salon : capture vers l’arrivée',
-    text: 'Le pion qui capture file directement à l’arrivée. Cette option ne s’applique pas à une capture dans un couloir adverse : le pion y reste bloqué.',
+    title: 'Capture sans arrivée',
+    text: 'Une capture, par l’avant ou par l’arrière, ne fait pas arriver le pion à la maison. Le pion qui capture s’arrête sur la case de capture et continue ensuite son parcours normalement. Il n’arrive qu’avec le nombre exact dans son propre couloir final.',
   },
   {
     n: 12,
@@ -149,7 +149,7 @@ export default function RulesPage() {
           <h2 className="mt-1.5 font-display text-2xl text-ivory sm:text-3xl">Deux dés, capture partout, recul et couloirs adverses</h2>
           <p className="mt-2 text-sm leading-relaxed text-ivory/60">
             Choisi à la création du salon ou de la partie (en ligne, local ou contre l’ordinateur). Les bots appliquent les mêmes
-            règles. Les options 11 et 12 se règlent à la création.
+            règles. L’option de barrage (règle 12) se règle à la création.
           </p>
           <ol className="mt-4 space-y-2.5">
             {AFRICAN_RULES.map((rule) => (
