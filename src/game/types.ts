@@ -64,6 +64,13 @@ export type GameEvent =
   | { seq: number; type: 'bonus'; color: Color; reason: 'six' | 'capture' | 'finish' }
   | { seq: number; type: 'game_over'; ranking: Color[] };
 
+/** Événement sans son numéro de séquence (fourni par le moteur). */
+export type NewGameEvent = GameEvent extends infer T
+  ? T extends { seq: number }
+    ? Omit<T, 'seq'>
+    : never
+  : never;
+
 export interface GameState {
   players: PlayerState[];
   /** Index dans players. */

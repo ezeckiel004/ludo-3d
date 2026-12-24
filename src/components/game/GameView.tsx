@@ -1,0 +1,531 @@
+'use client';
+
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import dynamic from 'next/dynamic';
+import {
+  ArrowLeft,
+  Bot,
+  Clock,
+  Dices,
+  Eye,
+  EyeOff,
+  Loader2,
+  RefreshCw,
+  Settings,
+  Smile,
+  Volume2,
+  VolumeX,
+  WifiOff,
+  X,
+} from 'lucide-react';
+import { COLOR_HEX, COLOR_NAMES, COLOR_SYMBOLS, ONLINE_TURN_MS, type Color } from '@/game/constants';
+import type { GameState } from '@/game/types';
+import { useGameAnimator } from '@/hooks/useGameAnimator';
+import { useReducedMotionSetting } from '@/hooks/useReducedMotion';
+import { apiFetch } from '@/lib/api';
+import {
+  DEFAULT_EQUIPPED,
+  QUICK_EMOJIS,
+  skinOf,
+  type BoardSkin,
+  type CosmeticType,
+  type DiceSkin,
+  type PionSkin,
+  type RewardSummary,
+} from '@/lib/catalog';
+import type { QualityTier } from '@/lib/quality';
+import { resolveQuality } from '@/lib/quality';
+import { sound, type SfxName } from '@/lib/sound';
+import { useSettings, type QualitySetting, type ReduceMotionSetting } from '@/store/useSettings';
+import type { SceneAnim } from '@/components/game/anim-types';
+import { PodiumOverlay } from '@/components/game/PodiumOverlay';
+
+const LudoScene = dynamic(() => import('@/components/three/LudoScene'), {
+  ssr: false,
+  loading: () => (
+    <div className="absolute inset-0 grid place-items-center">
+      <div className="flex flex-col items-center gap-3 text-ivory/70">
+        <Loader2 className="h-7 w-7 animate-spin text-gold" />
+        <p className="text-sm">Chargement du plateau 3D…</p>
+      </div>
+    </div>
+  ),
+});
+
+export interface GamePlayer {
+  color: Color;
+  name: string;
+  isBot?: boolean;
+  isMe?: boolean;
+  botControlled?: boolean;
+}
+
+export interface IncomingEmoji {
+  id: string;
+  emoji: string;
+  name: string;
+  color: Color;
+}
+
+export interface GameViewProps {
+  mode: 'local' | 'bot' | 'online';
+  state: GameState;
+  anim: SceneAnim;
+  players: GamePlayer[];
+  meColor: Color | null;
+  title: string;
+  subtitle?: string;
+  roomCode?: string;
+  equipped?: Record<CosmeticType, string> | null;
+  reward?: RewardSummary | null;
+  turnDeadline?: number | null;
+  serverOffsetMs?: number;
+  turnTotalMs?: number;
+  interactiveColor: Color | null;
+  onSelectPawn?: (pawnId: number) => void;
+  canRoll: boolean;
+  statusText: string;
+  busy?: boolean;
+  botControlled?: boolean;
+  onResume?: () => void;
+  onRoll: () => void;
+  onLeave: () => void;
+  onRematch: () => void;
+  rematchPending?: boolean;
+  onRefresh?: () => void;
+  onEmoji?: (emoji: string) => void;
+  emojis?: IncomingEmoji[];
+  error?: string | null;
+  reconnecting?: boolean;
+  onRetry?: () => void;
+  isHost?: boolean;
+}
+
+function SceneFallback() {
+  return (
+    <div className="absolute inset-0 grid place-items-center">
+      <div className="flex flex-col items-center gap-3 text-ivory/70">
+        <Loader2 className="h-7 w-7 animate-spin text-gold" />
+        <p className="text-sm">Chargement du plateau 3D…</p>
+      </div>
+    </div>
+  );
+}
+
+function formatClock(ms: number): string {
+  return `${Math.max(0, Math.ceil(ms / 1000))}s`;
+}
+
+export function GameView({
+  mode,
+  state,
+  anim,
+  players,
+  meColor,
+  title,
+  subtitle,
+  roomCode,
+  equipped,
+  reward = null,
+  turnDeadline = null,
+  serverOffsetMs = 0,
+  turnTotalMs = ONLINE_TURN_MS,
+  interactiveColor,
+  onSelectPawn,
+  canRoll,
+  statusText,
+  busy = false,
+  botControlled = false,
+  onResume,
+  onRoll,
+  onLeave,
+  onRematch,
+  rematchPending = false,
+  onRefresh,
+  onEmoji,
+  emojis = [],
+  error = null,
+  reconnecting = false,
+  onRetry,
+  isHost = true,
+}: GameViewProps) {
+  const reducedMotion = useReducedMotionSetting();
+  const qualitySetting = useSettings((s) => s.quality);
+  const soundOn = useSettings((s) => s.sound);
+  const setSound = useSettings((s) => s.setSound);
+  const [downgraded, setDowngraded] = useState<QualityTier | null>(null);
+  const [topView, setTopView] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [emojiOpen, setEmojiOpen] = useState(false);
+  const [ready, setReady] = useState(false);
+  const [now, setNow] = useState(() => Date.now());
+
+  useEffect(() => {
+    const timer = setTimeout(() => setReady(true), reducedMotion ? 150 : 650);
+    return () => clearTimeout(timer);
+  }, [reducedMotion]);
+
+  useEffect(() => {
+    setDowngraded(null);
+  }, [qualitySetting]);
+
+  useEffect(() => {
+    if (state.phase === 'finished') return;
+    const timer = setInterval(() => setNow(Date.now()), 220);
+    return () => clearInterval(timer);
+  }, [state.phase, turnDeadline]);
+
+  // Vibration mobile sur les temps forts.
+  useEffect(() => {
+    if (!anim || typeof navigator === 'undefined' || !navigator.vibrate) return;
+    if (anim.kind === 'roll') navigator.vibrate(18);
+    else if (anim.captures.length > 0) navigator.vibrate([25, 40, 70]);
+    else if (anim.finished) navigator.vibrate([20, 30, 30]);
+  }, [anim]);
+
+  useEffect(() => {
+    if (state.phase === 'finished' && typeof navigator !== 'undefined' && navigator.vibrate) {
+      navigator.vibrate([35, 50, 35, 50, 90]);
+    }
+  }, [state.phase]);
+
+  const quality = useMemo(() => resolveQuality(qualitySetting, downgraded), [qualitySetting, downgraded]);
+
+  const handleFps = useCallback(
+    (fps: number) => {
+      if (qualitySetting !== 'auto' || fps >= 38) return;
+      setDowngraded((prev) => {
+        if (prev === 'low') return prev;
+        if (prev === 'medium') return 'low';
+        const base = resolveQuality('auto', null).tier;
+        return base === 'high' ? 'medium' : 'low';
+      });
+    },
+    [qualitySetting],
+  );
+
+  const skins = useMemo(() => {
+    const eq = equipped ?? DEFAULT_EQUIPPED;
+    return {
+      pionSkin: skinOf(eq, 'pion_skin') as PionSkin,
+      diceSkin: skinOf(eq, 'dice_skin') as DiceSkin,
+      boardSkin: skinOf(eq, 'board_skin') as BoardSkin,
+    };
+  }, [equipped]);
+
+  const activeColor = state.phase === 'finished' ? null : (state.players[state.turn]?.color ?? null);
+  const remainingMs = turnDeadline ? Math.max(0, Math.min(turnTotalMs, turnDeadline - (now + serverOffsetMs))) : null;
+  const timerPct = remainingMs !== null ? (remainingMs / turnTotalMs) * 100 : 0;
+  const playerCount = state.players.length;
+  const gridCols = playerCount === 4 ? 2 : playerCount;
+
+  const toggleSound = () => {
+    setSound(!soundOn);
+    sound.play('click');
+  };
+
+  return (
+    <div className={`game-shell ${reducedMotion ? 'reduce-motion' : ''}`}>
+      <div className="game-canvas">
+        <LudoScene
+          state={state}
+          anim={anim}
+          topView={topView}
+          quality={quality}
+          pionSkin={skins.pionSkin}
+          diceSkin={skins.diceSkin}
+          boardSkin={skins.boardSkin}
+          interactiveColor={interactiveColor}
+          reducedMotion={reducedMotion}
+          onSelectPawn={onSelectPawn}
+          onFps={handleFps}
+        />
+      </div>
+
+      {/* Voile de chargement */}
+      <div
+        className={`pointer-events-none absolute inset-0 z-[70] grid place-items-center bg-[#0F1530] transition-opacity duration-500 ${
+          ready ? 'opacity-0' : 'opacity-100'
+        }`}
+        aria-hidden={ready}
+      >
+        <div className="flex flex-col items-center gap-4">
+          <div className="relative grid h-20 w-20 place-items-center rounded-3xl border border-gold/40 bg-gradient-to-br from-gold/25 to-transparent">
+            <div className="grid grid-cols-2 gap-1.5">
+              <span className="h-4 w-4 rounded-full bg-ruby shadow-[inset_0_2px_2px_rgba(255,255,255,.5)]" />
+              <span className="h-4 w-4 rounded-full bg-emerald shadow-[inset_0_2px_2px_rgba(255,255,255,.5)]" />
+              <span className="h-4 w-4 rounded-full bg-sun shadow-[inset_0_2px_2px_rgba(255,255,255,.5)]" />
+              <span className="h-4 w-4 rounded-full bg-sapphire shadow-[inset_0_2px_2px_rgba(255,255,255,.5)]" />
+            </div>
+          </div>
+          <p className="font-display text-2xl text-gold-gradient">Ludo 3D</p>
+          <p className="flex items-center gap-2 text-sm text-ivory/60">
+            <Loader2 className="h-4 w-4 animate-spin text-gold" /> Préparation du plateau…
+          </p>
+        </div>
+      </div>
+
+      {/* HUD supérieur */}
+      <header className="hud-top">
+        <div className="mx-auto w-full max-w-5xl">
+          <div className="flex items-center justify-between gap-2">
+            <button type="button" className="icon-btn shrink-0" onClick={onLeave} aria-label="Quitter la partie" title="Quitter la partie">
+              <ArrowLeft className="h-4 w-4" />
+            </button>
+
+            <div className="min-w-0 flex-1 text-center">
+              <p className="kicker hidden text-[0.6rem] sm:block">{subtitle ?? (mode === 'online' ? 'Partie en ligne' : mode === 'bot' ? 'Contre l’ordinateur' : 'Partie locale')}</p>
+              <h1 className="truncate font-display text-lg leading-tight text-gold-gradient sm:text-2xl">{title}</h1>
+            </div>
+
+            <div className="relative flex shrink-0 items-center gap-1">
+              {roomCode && (
+                <span className="chip hidden font-mono text-[0.7rem] tracking-widest sm:inline-flex">{roomCode}</span>
+              )}
+              <button
+                type="button"
+                className="icon-btn h-10 w-10"
+                onClick={() => {
+                  setTopView((v) => !v);
+                  sound.play('click');
+                }}
+                aria-label={topView ? 'Vue inclinée' : 'Vue de dessus'}
+                title={topView ? 'Vue inclinée' : 'Vue de dessus'}
+              >
+                {topView ? <Eye className="h-4 w-4" /> : <EyeOff className="h-4 w-4" />}
+              </button>
+              <button type="button" className="icon-btn h-10 w-10" onClick={toggleSound} aria-label={soundOn ? 'Couper les sons' : 'Activer les sons'} title={soundOn ? 'Couper les sons' : 'Activer les sons'}>
+                {soundOn ? <Volume2 className="h-4 w-4" /> : <VolumeX className="h-4 w-4" />}
+              </button>
+              <button
+                type="button"
+                className="icon-btn h-10 w-10"
+                onClick={() => {
+                  setSettingsOpen((v) => !v);
+                  sound.play('click');
+                }}
+                aria-label="Options de jeu"
+                title="Options de jeu"
+                aria-expanded={settingsOpen}
+              >
+                {settingsOpen ? <X className="h-4 w-4" /> : <Settings className="h-4 w-4" />}
+              </button>
+
+              {settingsOpen && (
+                <div className="glass-deep absolute right-0 top-full z-40 mt-2 w-64 space-y-3 rounded-2xl p-4 text-sm">
+                  <p className="kicker text-[0.6rem]">Options</p>
+                  <label className="flex items-center justify-between gap-2">
+                    <span className="text-ivory/75">Sons</span>
+                    <input type="checkbox" checked={soundOn} onChange={(e) => setSound(e.target.checked)} className="h-4 w-4 accent-[#F5C451]" />
+                  </label>
+                  <label className="flex items-center justify-between gap-2">
+                    <span className="text-ivory/75">Musique de fond</span>
+                    <MusicToggle />
+                  </label>
+                  <label className="flex items-center justify-between gap-2">
+                    <span className="text-ivory/75">Animations réduites</span>
+                    <select className="rounded-lg border border-gold/25 bg-night px-2 py-1 text-xs" value={useSettings.getState().reduceMotion} onChange={(e) => useSettings.getState().setReduceMotion(e.target.value as ReduceMotionSetting)}>
+                      <option value="auto">Auto</option>
+                      <option value="on">Oui</option>
+                      <option value="off">Non</option>
+                    </select>
+                  </label>
+                  <label className="flex items-center justify-between gap-2">
+                    <span className="text-ivory/75">Qualité 3D</span>
+                    <select className="rounded-lg border border-gold/25 bg-night px-2 py-1 text-xs" value={qualitySetting} onChange={(e) => useSettings.getState().setQuality(e.target.value as QualitySetting)}>
+                      <option value="auto">Auto</option>
+                      <option value="low">Basse</option>
+                      <option value="medium">Moyenne</option>
+                      <option value="high">Haute</option>
+                    </select>
+                  </label>
+                  <p className="text-[0.68rem] leading-relaxed text-ivory/40">
+                    {quality.tier === 'low' ? 'Qualité basse' : quality.tier === 'medium' ? 'Qualité moyenne' : 'Qualité haute'}
+                    {qualitySetting === 'auto' ? ' (automatique)' : ''} · {Math.round(quality.dpr * 100) / 100}x
+                  </p>
+                </div>
+              )}
+            </div>
+          </div>
+
+          <div className="players-grid mt-2" style={{ ['--cols' as string]: gridCols }}>
+            {players.map((player) => {
+              const isActive = activeColor === player.color && state.phase !== 'finished';
+              const pawnsFinished = state.players.find((p) => p.color === player.color)?.pawnsFinished ?? 0;
+              return (
+                <div key={player.color} className="player-chip" data-active={isActive}>
+                  <span className="color-dot" style={{ background: COLOR_HEX[player.color] }} aria-hidden>
+                    {COLOR_SYMBOLS[player.color]}
+                  </span>
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate text-[0.72rem] font-bold leading-tight text-ivory/90 sm:text-xs">
+                      {player.name}
+                      {player.isMe && <span className="ml-1 text-[0.6rem] font-bold uppercase tracking-wider text-gold">Toi</span>}
+                    </p>
+                    <div className="mt-1 flex items-center gap-1" title={`${pawnsFinished} pion(s) arrivé(s)`}>
+                      {[0, 1, 2, 3].map((i) => (
+                        <span
+                          key={i}
+                          className="h-1.5 w-3.5 rounded-full"
+                          style={{ background: i < pawnsFinished ? '#F5C451' : 'rgba(255,246,229,0.16)' }}
+                        />
+                      ))}
+                      {(player.isBot || player.botControlled) && (
+                        <span className="ml-0.5 inline-flex items-center gap-0.5 text-[0.58rem] font-bold uppercase tracking-wide text-ivory/45">
+                          <Bot className="h-3 w-3" /> Bot
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                  {isActive && remainingMs !== null && (
+                    <span className="flex items-center gap-1 self-start rounded-full bg-night/65 px-1.5 py-0.5 text-[0.65rem] font-bold tabular-nums text-gold">
+                      <Clock className="h-2.5 w-2.5" /> {formatClock(remainingMs)}
+                    </span>
+                  )}
+                  <span className="sr-only">{COLOR_NAMES[player.color]}</span>
+                </div>
+              );
+            })}
+          </div>
+
+          {turnDeadline !== null && remainingMs !== null && state.phase !== 'finished' && (
+            <div className="timer-bar mx-auto mt-2 max-w-md" aria-hidden>
+              <div
+                className="timer-fill"
+                style={{
+                  width: `${timerPct}%`,
+                  background: remainingMs < 8000 ? 'linear-gradient(90deg,#ff6b6b,#ffb347)' : 'linear-gradient(90deg,#f5c451,#ffe9a8)',
+                }}
+              />
+            </div>
+          )}
+        </div>
+      </header>
+
+      {/* Emojis reçus */}
+      {emojis.length > 0 && (
+        <div className="pointer-events-none absolute left-1/2 top-[24%] z-30 flex -translate-x-1/2 items-end gap-4">
+          {emojis.map((item) => (
+            <div key={item.id} className="animate-emoji-pop flex flex-col items-center gap-1">
+              <span className="text-4xl drop-shadow-[0_6px_16px_rgba(0,0,0,.55)] sm:text-5xl">{item.emoji}</span>
+              <span className="rounded-full border border-gold/30 bg-night/80 px-2 py-0.5 text-[0.65rem] font-bold text-ivory/90" style={{ color: COLOR_HEX[item.color] }}>
+                {item.name}
+              </span>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {/* Bandeau d'erreur ou de reconnexion */}
+      {(error || reconnecting) && (
+        <div className="absolute left-1/2 top-[30%] z-40 w-[calc(100%-1.5rem)] max-w-md -translate-x-1/2">
+          <div className={`flex items-center gap-2 rounded-2xl border px-3 py-2.5 text-sm shadow-2xl backdrop-blur-md ${error ? 'border-ruby/50 bg-[#3a1622]/92 text-ivory' : 'border-gold/35 bg-night/90 text-ivory/85'}`}>
+            {error ? <WifiOff className="h-4 w-4 shrink-0 text-ruby" /> : <Loader2 className="h-4 w-4 shrink-0 animate-spin text-gold" />}
+            <span className="flex-1 leading-snug">{error ?? 'Connexion instable… nouvelle tentative en cours.'}</span>
+            {onRetry && (
+              <button type="button" className="btn btn-ghost btn-sm shrink-0" onClick={onRetry}>
+                <RefreshCw className="h-3 w-3" /> Réessayer
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* Dock inférieur */}
+      {state.phase !== 'finished' && (
+        <footer className="hud-dock">
+          <div className="mx-auto flex w-full max-w-xl flex-col items-center gap-2.5">
+            <div className="flex w-full items-center justify-center gap-2">
+              {!onEmoji && <span className="hidden w-11 sm:block" aria-hidden />}
+              <div className="glass min-w-0 flex-1 rounded-2xl px-3.5 py-2 text-center text-xs leading-snug text-ivory/85 sm:max-w-md sm:text-sm">
+                {statusText}
+              </div>
+              {onEmoji && (
+                <div className="relative shrink-0">
+                  <button
+                    type="button"
+                    className="icon-btn relative h-11 w-11"
+                    onClick={() => setEmojiOpen((v) => !v)}
+                    aria-label="Envoyer un emoji"
+                    title="Envoyer un emoji"
+                  >
+                    <Smile className="h-5 w-5 text-gold" />
+                  </button>
+                  {emojiOpen && (
+                    <div className="glass-deep absolute bottom-full right-0 z-40 mb-2 grid grid-cols-4 gap-1 rounded-2xl p-2">
+                      {QUICK_EMOJIS.map((emoji) => (
+                        <button
+                          key={emoji}
+                          type="button"
+                          className="grid h-11 w-11 place-items-center rounded-xl text-2xl transition hover:scale-110 hover:bg-gold/15 active:scale-95"
+                          onClick={() => {
+                            onEmoji(emoji);
+                            setEmojiOpen(false);
+                          }}
+                          aria-label={`Envoyer ${emoji}`}
+                        >
+                          {emoji}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+
+            {botControlled && onResume ? (
+              <button type="button" className="btn btn-gold btn-lg w-full max-w-xs" onClick={onResume}>
+                <Bot className="h-5 w-5" /> Reprendre ma place
+              </button>
+            ) : canRoll ? (
+              <button type="button" className="dice-button" data-pulse="true" onClick={onRoll} disabled={busy}>
+                {busy ? <Loader2 className="h-5 w-5 animate-spin" /> : <Dices className="h-5 w-5" />}
+                Lancer le dé
+              </button>
+            ) : null}
+          </div>
+        </footer>
+      )}
+
+      {/* Écran de fin */}
+      {state.phase === 'finished' && (
+        <PodiumOverlay
+          ranking={state.rankOrder}
+          players={players.map((p) => ({ ...p, isMe: p.color === meColor }))}
+          reward={mode === 'online' ? reward : null}
+          mode={mode}
+          meColor={meColor}
+          isHost={isHost}
+          reducedMotion={reducedMotion}
+          pionSkin={skins.pionSkin}
+          rematchPending={rematchPending}
+          onRematch={onRematch}
+          onLeave={onLeave}
+          onRefresh={onRefresh}
+        />
+      )}
+    </div>
+  );
+}
+
+function MusicToggle() {
+  const musicOn = useSettings((s) => s.music);
+  const setMusic = useSettings((s) => s.setMusic);
+  return (
+    <button
+      type="button"
+      role="switch"
+      aria-checked={musicOn}
+      aria-label="Musique de fond"
+      onClick={() => {
+        setMusic(!musicOn);
+        if (!musicOn) sound.play('click');
+      }}
+      className={`relative h-6 w-11 rounded-full border transition ${musicOn ? 'border-gold/60 bg-gold/70' : 'border-white/15 bg-white/10'}`}
+    >
+      <span className={`absolute top-0.5 h-4 w-4 rounded-full bg-ivory shadow transition-all ${musicOn ? 'left-[1.35rem]' : 'left-0.5'}`} />
+    </button>
+  );
+}
+
+export { SceneFallback };

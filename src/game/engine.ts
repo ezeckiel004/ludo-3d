@@ -14,6 +14,7 @@ import {
   type GameState,
   type LegalMove,
   type MoveResult,
+  type NewGameEvent,
   type PawnState,
   type PlayerConfig,
   type PlayerState,
@@ -49,7 +50,7 @@ function cloneState(state: GameState): GameState {
   return structuredClone(state);
 }
 
-function pushEvent(state: GameState, event: Omit<GameEvent, 'seq'>): void {
+function pushEvent(state: GameState, event: NewGameEvent): void {
   const full = { ...event, seq: state.nextEventSeq } as GameEvent;
   state.nextEventSeq += 1;
   state.events.push(full);
