@@ -11,7 +11,7 @@ export async function POST(request: Request) {
     await ensureSeeded();
     const identity = await requireIdentity();
     const body = await parseBody(request, createRoomSchema);
-    const result = await createRoom(identity, body.maxPlayers);
+    const result = await createRoom(identity, body.maxPlayers, body.rules);
     return jsonOk(result, 201);
   } catch (error) {
     return jsonError(error);

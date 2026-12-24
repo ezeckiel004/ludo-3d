@@ -3,9 +3,11 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import dynamic from 'next/dynamic';
 import { useRouter } from 'next/navigation';
+import Link from 'next/link';
 import { motion } from 'framer-motion';
 import {
   ArrowRight,
+  BookOpen,
   Bot,
   Check,
   ChevronRight,
@@ -220,6 +222,13 @@ export default function HomeClient() {
         </a>
 
         <div className="flex items-center gap-1.5 sm:gap-2">
+          <Link
+            href="/regles"
+            className="btn btn-ghost btn-sm hidden sm:inline-flex"
+            aria-label="Règles du jeu"
+          >
+            <BookOpen className="h-4 w-4" /> Règles
+          </Link>
           {canInstall && (
             <button type="button" className="btn btn-ghost btn-sm hidden sm:inline-flex" onClick={() => void install()}>
               <Download className="h-4 w-4" /> Installer
@@ -335,7 +344,10 @@ export default function HomeClient() {
               <h2 className="mt-1.5 font-display text-3xl text-ivory sm:text-4xl">Choisis ton assemblée</h2>
             </div>
             <p className="max-w-sm text-sm leading-relaxed text-ivory/50">
-              Les règles sont les mêmes partout. Seules les parties en ligne rapportent XP, pièces, succès et place au classement.
+              Ludo classique ou Règles africaines, au choix à la création. Les parties en ligne rapportent XP, pièces, succès et place au classement.{' '}
+              <Link href="/regles" className="font-bold text-gold underline underline-offset-2">
+                Toutes les règles
+              </Link>
             </p>
           </div>
           <div className="grid gap-4 md:grid-cols-3">
@@ -466,6 +478,12 @@ export default function HomeClient() {
                 <h2 className="mt-1.5 font-display text-3xl text-ivory sm:text-4xl">Simple à comprendre,<br /> savoureux à maîtriser</h2>
                 <p className="mt-3 text-sm leading-relaxed text-ivory/60">
                   Un 6 pour sortir un pion, le nombre exact pour rentrer le dernier, et un dé qui peut tout renverser. Le premier à rentrer ses 4 pions gagne ; la partie continue pour les places suivantes.
+                </p>
+                <p className="mt-2 text-sm leading-relaxed text-ivory/60">
+                  Envie de variété ? Choisis les <strong className="font-bold text-ivory/85">Règles africaines</strong> : deux dés, capture partout, recul pour capturer, couloirs adverses et barrages optionnels.{' '}
+                  <Link href="/regles" className="font-bold text-gold underline underline-offset-2">
+                    Lire l’écran Règles
+                  </Link>
                 </p>
               </div>
               <div className="grid gap-2.5 sm:grid-cols-2">

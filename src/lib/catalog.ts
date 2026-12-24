@@ -1,4 +1,5 @@
 import type { Color } from '@/game/constants';
+import type { GameRules, RulesetId } from '@/game/types';
 
 /* -------------------------------------------------------------------------- */
 /*  Progression, niveaux et récompenses                                        */
@@ -419,11 +420,36 @@ export interface LeaderboardEntry {
   isMe: boolean;
 }
 
+/** Règles d'un salon (les options ne concernent que le mode africain). */
+export interface RoomRules {
+  mode: RulesetId;
+  captureToFinish: boolean;
+  blockade: boolean;
+}
+
+export const CLASSIC_ROOM_RULES: RoomRules = { mode: 'classic', captureToFinish: false, blockade: false };
+export const AFRICAN_ROOM_RULES: RoomRules = { mode: 'african', captureToFinish: false, blockade: false };
+
+export function normalizeRoomRules(rules?: Partial<GameRules> | Partial<RoomRules> | null): RoomRules {
+  if (rules?.mode === 'african') {
+    return { mode: 'african', captureToFinish: Boolean(rules.captureToFinish), blockade: Boolean(rules.blockade) };
+  }
+  return { ...CLASSIC_ROOM_RULES };
+}
+
+export const RULESET_LABELS: Record<RulesetId, string> = {
+  classic: 'Ludo classique',
+  african: 'Règles africaines',
+};
+
 export interface RoomPlayerView {
   userId: string;
   name: string;
   slot: Color;
+  /** Couleur principale (Base du joueur, caméra). */
   color: Color;
+  /** Couleurs jouées par cette place (2 en règles africaines à 2 joueurs). */
+  colors: Color[];
   isHost: boolean;
   connected: boolean;
   botControlled: boolean;
@@ -439,6 +465,7 @@ export interface RoomView {
   hostId: string;
   status: 'waiting' | 'playing' | 'finished';
   maxPlayers: number;
+  rules: RoomRules;
   gameId: string | null;
   createdAt: string;
   players: RoomPlayerView[];

@@ -2,6 +2,7 @@
 
 import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
+import Link from 'next/link';
 import {
   ArrowLeft,
   Bot,
@@ -18,13 +19,13 @@ import {
   WifiOff,
 } from 'lucide-react';
 import { GameView, type GamePlayer, type IncomingEmoji } from '@/components/game/GameView';
-import { createInitialState, currentPlayer, getLegalMoves } from '@/game/engine';
+import { createInitialState, currentPlayer, getLegalMoves, seatSlotOf } from '@/game/engine';
 import { COLOR_HEX, COLOR_NAMES, COLOR_SYMBOLS, ONLINE_TURN_MS, type Color } from '@/game/constants';
 import type { GameState } from '@/game/types';
 import { useGameAnimator } from '@/hooks/useGameAnimator';
 import { useReducedMotionSetting } from '@/hooks/useReducedMotion';
 import { ApiError, apiFetch, postJson } from '@/lib/api';
-import { isValidRoomCode, type GameSnapshot, type RoomPollResponse, type RoomView } from '@/lib/catalog';
+import { RULESET_LABELS, isValidRoomCode, type GameSnapshot, type RoomPollResponse, type RoomView } from '@/lib/catalog';
 import { sound } from '@/lib/sound';
 import { useProfileStore } from '@/store/useProfile';
 
@@ -244,6 +245,25 @@ function Lobby({
             <p className="mx-auto mt-2 max-w-md text-sm leading-relaxed text-ivory/60">
               Partage le code ou le lien à tes amis. L’hôte lance la partie dès que vous êtes au moins 2.
             </p>
+            <div className="mt-3 flex flex-wrap items-center justify-center gap-2 text-xs">
+              <span className={`chip px-3 py-1 ${room.rules.mode === 'african' ? 'border-gold/45 text-gold' : ''}`}>
+                {RULESET_LABELS[room.rules.mode]}
+              </span>
+              {room.rules.mode === 'african' && room.rules.captureToFinish && (
+                <span className="chip px-3 py-1">Capture → arrivée</span>
+              )}
+              {room.rules.mode === 'african' && room.rules.blockade && (
+                <span className="chip px-3 py-1">Barrages</span>
+              )}
+              <Link href="/regles" className="font-bold text-gold underline underline-offset-2">
+                Voir les règles
+              </Link>
+            </div>
+            {room.rules.mode === 'african' && room.players.length === 2 && room.maxPlayers === 2 && (
+              <p className="mx-auto mt-2 max-w-md text-[0.7rem] leading-relaxed text-ivory/50">
+                À 2 joueurs, chacun contrôle 2 couleurs opposées : rouge + jaune contre vert + bleu (8 pions par joueur).
+              </p>
+            )}
           </div>
 
           <div className="mt-5 rounded-3xl border border-gold/30 bg-gradient-to-br from-gold/12 to-transparent p-4 text-center sm:p-5">
@@ -661,7 +681,7 @@ export function RoomClient({ code: rawCode }: { code: string }) {
     router.push('/');
   };
 
-  const handleAction = async (action: { type: 'roll' } | { type: 'move'; pawnId: number }) => {
+  const handleAction = async (action: { type: 'roll' } | { type: 'move'; pawnId: number; moveId?: string }) => {
     if (busyRef.current) return;
     const snap = snapRef.current;
     if (!snap || snap.room.status !== 'playing') return;
@@ -767,30 +787,37 @@ export function RoomClient({ code: rawCode }: { code: string }) {
   const meId = activeRoom.you.userId;
   const isHost = activeRoom.you.isHost;
   const myRow = activeRoom.players.find((player) => player.userId === meId) ?? null;
+  const mySlot = myRow?.slot ?? null;
   const botControlled = Boolean(myRow?.botControlled) && display.phase !== 'finished';
 
   const activeState: GameState = display;
+  const african = activeState.rules?.mode === 'african';
   const current = activeState.phase === 'finished' ? null : activeState.players[activeState.turn] ?? null;
-  const currentRow = current ? activeRoom.players.find((player) => player.color === current.color) ?? null : null;
-  const myTurn = myColor !== null && current?.color === myColor;
+  const currentRow = current ? activeRoom.players.find((player) => player.color === current.color || player.colors?.includes(current.color)) ?? null : null;
+  // En règles africaines à 2 joueurs, un joueur possède 2 couleurs : on compare la place du salon.
+  const myTurn = mySlot !== null && current !== null && seatSlotOf(activeState, current.color) === mySlot;
   const controlsLocked = Boolean(anim) || isAnimating || busyAction;
   const canInteract = myTurn && !botControlled && !controlsLocked && activeState.phase !== 'finished';
 
   const legalMoves = activeState.phase === 'move' ? getLegalMoves(activeState) : [];
-  const interactiveColor: Color | null = canInteract && activeState.phase === 'move' ? myColor : null;
+  const interactiveColor: Color | null = canInteract && activeState.phase === 'move' ? current?.color ?? null : null;
   const canRoll = canInteract && activeState.phase === 'roll';
 
-  const players: GamePlayer[] = activeRoom.players.map((player) => ({
-    color: player.color,
-    name: player.name,
-    isMe: player.userId === meId,
-    botControlled: player.botControlled,
-  }));
+  const players: GamePlayer[] = activeState.players.map((enginePlayer) => {
+    const slot = seatSlotOf(activeState, enginePlayer.color);
+    const row = activeRoom.players.find((player) => player.slot === slot);
+    return {
+      color: enginePlayer.color,
+      name: row?.name ?? enginePlayer.name,
+      isMe: row?.userId === meId,
+      botControlled: row?.botControlled,
+    };
+  });
 
   let statusText = '';
   if (activeState.phase !== 'finished') {
     if (anim?.kind === 'roll') {
-      statusText = 'Le dé roule…';
+      statusText = african ? 'Les dés roulent…' : 'Le dé roule…';
     } else if (anim?.kind === 'move') {
       statusText = anim.captures.length > 0 ? 'Capture !' : anim.finished ? 'Pion arrivé !' : 'Le pion avance…';
     } else if (botControlled) {
@@ -799,16 +826,20 @@ export function RoomClient({ code: rawCode }: { code: string }) {
       statusText = `${current?.name ?? 'Ce joueur'} est temporairement représenté par un bot…`;
     } else if (myTurn) {
       if (activeState.phase === 'roll') {
-        statusText = 'À toi de lancer le dé !';
+        statusText = african ? 'À toi de lancer les deux dés !' : 'À toi de lancer le dé !';
       } else if (legalMoves.length === 1) {
         statusText = 'Coup unique : ton pion est joué automatiquement…';
+      } else if (african && activeState.lastPair) {
+        statusText = `Dés ${activeState.lastPair[0]} + ${activeState.lastPair[1]} — choisis un coup possible.`;
       } else {
         statusText = `Dé ${activeState.lastRoll ?? activeState.dice ?? ''} — choisis un pion doré.`;
       }
     } else if (current) {
       statusText =
         activeState.phase === 'roll'
-          ? `À ${current.name} de lancer le dé…`
+          ? african
+            ? `À ${current.name} de lancer les dés…`
+            : `À ${current.name} de lancer le dé…`
           : `À ${current.name} de déplacer un pion…`;
     }
   }
@@ -821,8 +852,9 @@ export function RoomClient({ code: rawCode }: { code: string }) {
       anim={anim}
       players={players}
       meColor={myColor}
+      viewColor={myColor}
       title={`Salon ${code}`}
-      subtitle="Partie en ligne"
+      subtitle={african ? 'Partie en ligne · Règles africaines' : 'Partie en ligne'}
       roomCode={code}
       equipped={profile?.equipped ?? null}
       reward={snapshot.reward}
@@ -830,7 +862,7 @@ export function RoomClient({ code: rawCode }: { code: string }) {
       serverOffsetMs={serverOffset}
       turnTotalMs={ONLINE_TURN_MS}
       interactiveColor={interactiveColor}
-      onSelectPawn={(pawnId) => void handleAction({ type: 'move', pawnId })}
+      onSelectPawn={(pawnId, moveId) => void handleAction({ type: 'move', pawnId, moveId })}
       canRoll={canRoll}
       statusText={statusText}
       busy={busyAction}

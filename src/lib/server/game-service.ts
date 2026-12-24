@@ -3,18 +3,20 @@ import { asc, desc, eq } from 'drizzle-orm';
 import { getDb, type Tx } from '@/db/client';
 import { ensureSeeded } from '@/db/bootstrap';
 import { games, moves, roomPlayers, rooms, users } from '@/db/schema';
-import { applyMove, applyRoll, createInitialState, currentPlayer, getLegalMoves } from '@/game/engine';
+import { applyMove, applyRoll, createInitialState, currentPlayer, getLegalMoves, isAfrican, seatSlotOf } from '@/game/engine';
 import { chooseBotMove } from '@/game/bots';
 import { AUTO_MOVE_DELAY_MS, ONLINE_MISSED_TURNS_FOR_BOT, ONLINE_TURN_MS, type Color } from '@/game/constants';
-import type { GameState, PlayerConfig } from '@/game/types';
+import type { GameState, PlayerConfig, SeatRef } from '@/game/types';
 import {
   QUICK_EMOJIS,
   ROOM_CODE_ALPHABET,
   ROOM_CODE_LENGTH,
   isValidRoomCode,
+  normalizeRoomRules,
   type GameSnapshot,
   type RoomPollResponse,
   type RoomPlayerView,
+  type RoomRules,
   type RoomView,
 } from '@/lib/catalog';
 import { HttpError } from '@/lib/server/errors';
@@ -99,32 +101,55 @@ async function loadLatestGame(tx: Tx, roomId: string, lock = false): Promise<Gam
   return row ?? null;
 }
 
-function toRoomView(room: RoomRow, rows: PlayerRow[], userId: string, gameId: string | null, now = Date.now()): RoomView {
-  const players: RoomPlayerView[] = rows.map((row) => ({
-    userId: row.userId,
-    name: row.name,
-    slot: row.slot as Color,
-    color: row.slot as Color,
-    isHost: row.userId === room.hostId,
-    connected: row.userId === userId ? true : Math.abs(now - row.lastSeenAt.getTime()) < PRESENCE_GRACE_MS,
-    botControlled: row.botControlled,
-    missedTurns: row.missedTurns,
-    emoji: row.emoji,
-    emojiAt: row.emojiAt ? row.emojiAt.toISOString() : null,
-  }));
+function toRoomView(
+  room: RoomRow,
+  rows: PlayerRow[],
+  userId: string,
+  gameId: string | null,
+  now = Date.now(),
+  seats?: SeatRef[],
+): RoomView {
+  const seatColors = (slot: number): Color[] => {
+    if (seats) {
+      const colors = seats
+        .filter((seat) => seat.slot === slot)
+        .map((seat) => seat.color)
+        .sort((a, b) => a - b);
+      if (colors.length > 0) return colors as Color[];
+    }
+    return [slot as Color];
+  };
+  const players: RoomPlayerView[] = rows.map((row) => {
+    const colors = seatColors(row.slot);
+    return {
+      userId: row.userId,
+      name: row.name,
+      slot: row.slot as Color,
+      color: colors[0]!,
+      colors,
+      isHost: row.userId === room.hostId,
+      connected: row.userId === userId ? true : Math.abs(now - row.lastSeenAt.getTime()) < PRESENCE_GRACE_MS,
+      botControlled: row.botControlled,
+      missedTurns: row.missedTurns,
+      emoji: row.emoji,
+      emojiAt: row.emojiAt ? row.emojiAt.toISOString() : null,
+    };
+  });
   const mine = rows.find((row) => row.userId === userId);
+  const mineColors = mine ? seatColors(mine.slot) : [];
   return {
     id: room.id,
     code: room.code,
     hostId: room.hostId,
     status: room.status,
     maxPlayers: room.maxPlayers,
+    rules: normalizeRoomRules(room.rules),
     gameId,
     createdAt: room.createdAt.toISOString(),
     players,
     you: {
       userId,
-      color: mine ? (mine.slot as Color) : null,
+      color: mine ? mineColors[0]! : null,
       isHost: room.hostId === userId,
     },
   };
@@ -132,7 +157,7 @@ function toRoomView(room: RoomRow, rows: PlayerRow[], userId: string, gameId: st
 
 function makeSnapshot(room: RoomRow, rows: PlayerRow[], game: GameRow, userId: string, now: number): GameSnapshot {
   return {
-    room: toRoomView(room, rows, userId, game.id, now),
+    room: toRoomView(room, rows, userId, game.id, now, game.state.seats),
     gameId: game.id,
     version: game.version,
     state: game.state,
@@ -159,10 +184,11 @@ function isUniqueViolation(error: unknown): boolean {
   return err?.code === '23505' || err?.cause?.code === '23505';
 }
 
-export async function createRoom(identity: ServerIdentity, maxPlayers: number): Promise<{ code: string }> {
+export async function createRoom(identity: ServerIdentity, maxPlayers: number, rulesInput?: Partial<RoomRules> | null): Promise<{ code: string }> {
   await ensureSeeded();
   const db = getDb();
   await enforceRateLimit(db, identity.userId, 'rooms:create', 12, 60);
+  const rules = normalizeRoomRules(rulesInput);
 
   for (let attempt = 0; attempt < 8; attempt += 1) {
     const code = generateRoomCode();
@@ -177,6 +203,7 @@ export async function createRoom(identity: ServerIdentity, maxPlayers: number): 
           hostId: identity.userId,
           status: 'waiting',
           maxPlayers,
+          rules,
           createdAt: now,
           updatedAt: now,
         });
@@ -265,14 +292,40 @@ export async function joinRoom(codeInput: string, identity: ServerIdentity): Pro
 /*  Démarrage, revanche et préparation des parties                            */
 /* -------------------------------------------------------------------------- */
 
-function prepareInitialState(rows: PlayerRow[], now: number): GameState {
-  const configs: PlayerConfig[] = [...rows]
-    .sort((a, b) => a.slot - b.slot)
-    .map((row) => ({ color: row.slot as Color, name: row.name, isBot: false }));
-  const state = createInitialState(configs);
+function prepareInitialState(room: RoomRow, rows: PlayerRow[], now: number): { state: GameState; rules: ReturnType<typeof normalizeRoomRules> } {
+  const rules = normalizeRoomRules(room.rules);
+  const sorted = [...rows].sort((a, b) => a.slot - b.slot);
+  let configs: PlayerConfig[];
+  let seats: SeatRef[] | undefined;
+  if (rules.mode === 'african' && sorted.length === 2) {
+    // Règle 1 : à 2 joueurs, chacun contrôle 2 couleurs opposées (8 pions).
+    // Rouge (0) + jaune (2) contre vert (1) + bleu (3), dans l'ordre du tour autour du plateau.
+    const first = sorted[0]!;
+    const second = sorted[1]!;
+    configs = [
+      { color: 0, name: first.name, isBot: false, team: 0 },
+      { color: 1, name: second.name, isBot: false, team: 1 },
+      { color: 2, name: first.name, isBot: false, team: 0 },
+      { color: 3, name: second.name, isBot: false, team: 1 },
+    ];
+    seats = [
+      { slot: first.slot, color: 0 },
+      { slot: first.slot, color: 2 },
+      { slot: second.slot, color: 1 },
+      { slot: second.slot, color: 3 },
+    ];
+  } else {
+    configs = sorted.map((row) => ({ color: row.slot as Color, name: row.name, isBot: false }));
+  }
+  const state = createInitialState(configs, {
+    mode: rules.mode,
+    captureToFinish: rules.captureToFinish,
+    blockade: rules.blockade,
+  });
+  if (seats) state.seats = seats;
   state.turnDeadline = now + ONLINE_TURN_MS;
   state.autoMoveAt = null;
-  return state;
+  return { state, rules };
 }
 
 async function createGameForRunningRoom(
@@ -282,7 +335,7 @@ async function createGameForRunningRoom(
   nowMs: number,
 ): Promise<{ room: RoomRow; rows: PlayerRow[]; game: GameRow }> {
   const now = new Date(nowMs);
-  const state = prepareInitialState(rows, nowMs);
+  const { state } = prepareInitialState(room, rows, nowMs);
   const gameId = randomUUID();
   const [insertedGame] = await tx
     .insert(games)
@@ -477,7 +530,7 @@ async function advanceGame(
   if (state.phase === 'finished') return { room, game, rows, changed: false };
 
   const current = currentPlayer(state);
-  const row = rows.find((candidate) => candidate.slot === current.color);
+  const row = rows.find((candidate) => candidate.slot === seatSlotOf(state, current.color));
   if (!row) return { room, game, rows, changed: false };
 
   const legal = state.phase === 'move' ? getLegalMoves(state) : [];
@@ -524,15 +577,21 @@ async function advanceGame(
   let log: StepLog;
 
   if (action === 'bot_roll' || action === 'timeout_roll') {
-    const dice = randomInt(1, 7);
-    nextState = applyRoll(state, dice);
-    log = { action, dice };
+    const d1 = randomInt(1, 7);
+    if (isAfrican(state)) {
+      const d2 = randomInt(1, 7);
+      nextState = applyRoll(state, d1, d2);
+      log = { action, dice: d1 + d2 };
+    } else {
+      nextState = applyRoll(state, d1);
+      log = { action, dice: d1 };
+    }
   } else {
     const move = chooseBotMove(state, 'hard') ?? legal[0];
     if (!move) {
       return { room, game, rows: await loadPlayers(tx, room.id), changed: Boolean(missedUpdate) };
     }
-    const result = applyMove(state, move.color, move.pawnId);
+    const result = applyMove(state, move.color, move.pawnId, move.id);
     nextState = result.state;
     log = {
       action,
@@ -663,7 +722,7 @@ export async function syncRoom(
 /*  Actions du joueur                                                         */
 /* -------------------------------------------------------------------------- */
 
-export type PlayerAction = { type: 'roll' } | { type: 'move'; pawnId: number };
+export type PlayerAction = { type: 'roll' } | { type: 'move'; pawnId: number; moveId?: string };
 
 export async function performAction(
   codeInput: string,
@@ -702,7 +761,7 @@ export async function performAction(
     const state = game.state;
     const current = currentPlayer(state);
 
-    if (current.color !== mine.slot) {
+    if (seatSlotOf(state, current.color) !== mine.slot) {
       throw new HttpError(403, 'Ce n’est pas ton tour.', 'NOT_YOUR_TURN');
     }
     if (state.turnDeadline != null && nowMs > state.turnDeadline) {
@@ -716,17 +775,26 @@ export async function performAction(
       if (state.phase !== 'roll') {
         throw new HttpError(409, 'Le dé a déjà été lancé : choisis un pion.', 'BAD_PHASE');
       }
-      const dice = randomInt(1, 7);
-      nextState = applyRoll(state, dice);
-      log = { action: 'roll', dice };
+      if (isAfrican(state)) {
+        const d1 = randomInt(1, 7);
+        const d2 = randomInt(1, 7);
+        nextState = applyRoll(state, d1, d2);
+        log = { action: 'roll', dice: d1 + d2 };
+      } else {
+        const dice = randomInt(1, 7);
+        nextState = applyRoll(state, dice);
+        log = { action: 'roll', dice };
+      }
     } else {
       if (state.phase !== 'move') {
         throw new HttpError(409, 'Il faut d’abord lancer le dé.', 'BAD_PHASE');
       }
       const legal = getLegalMoves(state);
-      const move = legal.find((candidate) => candidate.pawnId === action.pawnId);
+      const move = action.moveId
+        ? legal.find((candidate) => candidate.id === action.moveId)
+        : legal.find((candidate) => candidate.pawnId === action.pawnId);
       if (!move) throw new HttpError(409, 'Ce déplacement est impossible.', 'ILLEGAL_MOVE');
-      const result = applyMove(state, move.color, move.pawnId);
+      const result = applyMove(state, move.color, move.pawnId, move.id);
       nextState = result.state;
       log = {
         action: 'move',

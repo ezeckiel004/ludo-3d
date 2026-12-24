@@ -1,0 +1,1 @@
+ALTER TABLE "rooms" ADD COLUMN "rules" jsonb DEFAULT '{"mode":"classic","captureToFinish":false,"blockade":false}'::jsonb NOT NULL;

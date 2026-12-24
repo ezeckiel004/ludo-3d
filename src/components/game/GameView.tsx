@@ -4,22 +4,28 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import dynamic from 'next/dynamic';
 import {
   ArrowLeft,
+  ArrowUp,
+  BookOpen,
   Bot,
   Clock,
+  Crosshair,
   Dices,
   Eye,
   EyeOff,
   Loader2,
+  Lock,
   RefreshCw,
   Settings,
   Smile,
+  Undo2,
   Volume2,
   VolumeX,
   WifiOff,
   X,
 } from 'lucide-react';
 import { COLOR_HEX, COLOR_NAMES, COLOR_SYMBOLS, ONLINE_TURN_MS, type Color } from '@/game/constants';
-import type { GameState } from '@/game/types';
+import { getLegalMoves } from '@/game/engine';
+import type { GameState, LegalMove } from '@/game/types';
 import { useGameAnimator } from '@/hooks/useGameAnimator';
 import { useReducedMotionSetting } from '@/hooks/useReducedMotion';
 import { apiFetch } from '@/lib/api';
@@ -54,6 +60,8 @@ const LudoScene = dynamic(() => import('@/components/three/LudoScene'), {
 
 export interface GamePlayer {
   color: Color;
+  /** Couleurs jouées (2 en règles africaines à 2 joueurs). */
+  colors?: Color[];
   name: string;
   isBot?: boolean;
   isMe?: boolean;
@@ -73,6 +81,8 @@ export interface GameViewProps {
   anim: SceneAnim;
   players: GamePlayer[];
   meColor: Color | null;
+  /** Couleur qui détermine la vue caméra (base du joueur en bas de l'écran). */
+  viewColor?: Color | null;
   title: string;
   subtitle?: string;
   roomCode?: string;
@@ -82,7 +92,7 @@ export interface GameViewProps {
   serverOffsetMs?: number;
   turnTotalMs?: number;
   interactiveColor: Color | null;
-  onSelectPawn?: (pawnId: number) => void;
+  onSelectPawn?: (pawnId: number, moveId?: string) => void;
   canRoll: boolean;
   statusText: string;
   busy?: boolean;
@@ -116,12 +126,41 @@ function formatClock(ms: number): string {
   return `${Math.max(0, Math.ceil(ms / 1000))}s`;
 }
 
+/** Libellé lisible d'un coup en règles africaines (dés utilisés, direction, capture). */
+function moveLabel(move: LegalMove, values: number[]): { action: string; hint: string } {
+  let hint = '';
+  if (values.length >= 2) {
+    if (move.diceMask === 1) hint = `dé ${values[0]}`;
+    else if (move.diceMask === 2) hint = `dé ${values[1]}`;
+    else hint = `${values[0]} + ${values[1]}`;
+  } else if (values.length === 1) {
+    hint = `dé ${values[0]}`;
+  }
+  const steps =
+    move.diceMask === 3 && values.length >= 2
+      ? values[0]! + values[1]!
+      : values.length >= 2
+        ? move.diceMask === 1
+          ? values[0]!
+          : values[1]!
+        : (values[0] ?? 0);
+  let action: string;
+  if (move.kind === 'free') action = 'Libérer le pion bloqué';
+  else if (move.backward) action = `Recul de ${steps} — capture`;
+  else if (move.laneTarget != null) action = `Couloir ${COLOR_NAMES[move.laneTarget]} — capture`;
+  else if (move.entered) action = `Sortie de base (${steps})`;
+  else if (move.finished) action = `Avancer de ${steps} — arrivée`;
+  else action = `Avancer de ${steps}${move.captures.length > 0 ? ' — capture' : ''}`;
+  return { action, hint };
+}
+
 export function GameView({
   mode,
   state,
   anim,
   players,
   meColor,
+  viewColor,
   title,
   subtitle,
   roomCode,
@@ -153,8 +192,12 @@ export function GameView({
   const qualitySetting = useSettings((s) => s.quality);
   const soundOn = useSettings((s) => s.sound);
   const setSound = useSettings((s) => s.setSound);
+  const cameraFollow = useSettings((s) => s.cameraFollow);
+  const setCameraFollow = useSettings((s) => s.setCameraFollow);
   const [downgraded, setDowngraded] = useState<QualityTier | null>(null);
   const [topView, setTopView] = useState(false);
+  const [recenterNonce, setRecenterNonce] = useState(0);
+  const [selectedPawn, setSelectedPawn] = useState<number | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [emojiOpen, setEmojiOpen] = useState(false);
   const [ready, setReady] = useState(false);
@@ -214,6 +257,38 @@ export function GameView({
   }, [equipped]);
 
   const activeColor = state.phase === 'finished' ? null : (state.players[state.turn]?.color ?? null);
+  const cameraColor = viewColor !== undefined ? viewColor : meColor;
+  const african = state.rules?.mode === 'african';
+  const legalMoves = useMemo<LegalMove[]>(() => {
+    if (!african || state.phase !== 'move' || interactiveColor === null || interactiveColor !== activeColor) return [];
+    return getLegalMoves(state);
+  }, [african, state, interactiveColor, activeColor]);
+
+  useEffect(() => {
+    setSelectedPawn(null);
+  }, [state.nextEventSeq, state.turnNumber, state.phase]);
+
+  const handlePawnSelect = useCallback(
+    (pawnId: number, moveId?: string) => {
+      if (!onSelectPawn) return;
+      if (moveId) {
+        onSelectPawn(pawnId, moveId);
+        setSelectedPawn(null);
+        return;
+      }
+      const forPawn = legalMoves.filter((move) => move.pawnId === pawnId);
+      if (forPawn.length === 1) {
+        onSelectPawn(pawnId, forPawn[0]!.id);
+        setSelectedPawn(null);
+      } else if (forPawn.length > 1) {
+        setSelectedPawn(pawnId);
+      } else if (!african) {
+        onSelectPawn(pawnId);
+      }
+    },
+    [african, legalMoves, onSelectPawn],
+  );
+
   const remainingMs = turnDeadline ? Math.max(0, Math.min(turnTotalMs, turnDeadline - (now + serverOffsetMs))) : null;
   const timerPct = remainingMs !== null ? (remainingMs / turnTotalMs) * 100 : 0;
   const playerCount = state.players.length;
@@ -231,13 +306,15 @@ export function GameView({
           state={state}
           anim={anim}
           topView={topView}
+          viewColor={cameraColor}
+          recenterNonce={recenterNonce}
           quality={quality}
           pionSkin={skins.pionSkin}
           diceSkin={skins.diceSkin}
           boardSkin={skins.boardSkin}
           interactiveColor={interactiveColor}
           reducedMotion={reducedMotion}
-          onSelectPawn={onSelectPawn}
+          onSelectPawn={handlePawnSelect}
           onFps={handleFps}
         />
       </div>
@@ -284,13 +361,26 @@ export function GameView({
               )}
               <button
                 type="button"
+                className="icon-btn hidden h-10 w-10 sm:inline-flex"
+                onClick={() => {
+                  setRecenterNonce((v) => v + 1);
+                  sound.play('click');
+                }}
+                aria-label="Recentrer la caméra"
+                title="Recentrer la caméra sur ton côté"
+              >
+                <Crosshair className="h-4 w-4" />
+              </button>
+              <button
+                type="button"
                 className="icon-btn h-10 w-10"
                 onClick={() => {
                   setTopView((v) => !v);
+                  setRecenterNonce((v) => v + 1);
                   sound.play('click');
                 }}
                 aria-label={topView ? 'Vue inclinée' : 'Vue de dessus'}
-                title={topView ? 'Vue inclinée' : 'Vue de dessus'}
+                title={topView ? 'Vue inclinée' : 'Vue de dessus, orientée vers toi'}
               >
                 {topView ? <Eye className="h-4 w-4" /> : <EyeOff className="h-4 w-4" />}
               </button>
@@ -339,35 +429,69 @@ export function GameView({
                       <option value="high">Haute</option>
                     </select>
                   </label>
+                  <label className="flex items-center justify-between gap-2">
+                    <span className="text-ivory/75">Caméra suit le tour (local)</span>
+                    <input
+                      type="checkbox"
+                      checked={cameraFollow}
+                      onChange={(e) => setCameraFollow(e.target.checked)}
+                      className="h-4 w-4 accent-[#F5C451]"
+                    />
+                  </label>
                   <p className="text-[0.68rem] leading-relaxed text-ivory/40">
                     {quality.tier === 'low' ? 'Qualité basse' : quality.tier === 'medium' ? 'Qualité moyenne' : 'Qualité haute'}
                     {qualitySetting === 'auto' ? ' (automatique)' : ''} · {Math.round(quality.dpr * 100) / 100}x
                   </p>
+                  <div className="flex flex-col gap-2 border-t border-white/10 pt-3">
+                    <a href="/regles" target="_blank" rel="noreferrer" className="btn btn-ghost btn-sm w-full">
+                      <BookOpen className="h-3.5 w-3.5" /> Règles du jeu
+                    </a>
+                    <button
+                      type="button"
+                      className="btn btn-ghost btn-sm w-full sm:hidden"
+                      onClick={() => setRecenterNonce((v) => v + 1)}
+                    >
+                      <Crosshair className="h-3.5 w-3.5" /> Recentrer la caméra
+                    </button>
+                  </div>
                 </div>
               )}
             </div>
           </div>
 
           <div className="players-grid mt-2" style={{ ['--cols' as string]: gridCols }}>
-            {players.map((player) => {
-              const isActive = activeColor === player.color && state.phase !== 'finished';
-              const pawnsFinished = state.players.find((p) => p.color === player.color)?.pawnsFinished ?? 0;
+            {players.map((player, playerIndex) => {
+              const chipColors: Color[] = player.colors && player.colors.length > 0 ? player.colors : [player.color];
+              const isActive = activeColor !== null && chipColors.includes(activeColor) && state.phase !== 'finished';
+              const playerStates = chipColors
+                .map((color) => state.players.find((p) => p.color === color))
+                .filter((p): p is NonNullable<typeof p> => Boolean(p));
+              const pawnsFinished = playerStates.reduce((sum, p) => sum + p.pawnsFinished, 0);
+              const totalPawns = Math.max(4, chipColors.length * 4);
               return (
-                <div key={player.color} className="player-chip" data-active={isActive}>
-                  <span className="color-dot" style={{ background: COLOR_HEX[player.color] }} aria-hidden>
-                    {COLOR_SYMBOLS[player.color]}
+                <div key={`${player.color}-${chipColors.join('-')}-${playerIndex}`} className="player-chip" data-active={isActive}>
+                  <span className="flex shrink-0 items-center gap-0.5" aria-hidden>
+                    {chipColors.map((color) => (
+                      <span
+                        key={color}
+                        className="color-dot"
+                        style={{ background: COLOR_HEX[color], width: chipColors.length > 1 ? '1.35rem' : undefined, height: chipColors.length > 1 ? '1.35rem' : undefined, fontSize: chipColors.length > 1 ? '0.6rem' : undefined }}
+                      >
+                        {COLOR_SYMBOLS[color]}
+                      </span>
+                    ))}
                   </span>
                   <div className="min-w-0 flex-1">
                     <p className="truncate text-[0.72rem] font-bold leading-tight text-ivory/90 sm:text-xs">
                       {player.name}
                       {player.isMe && <span className="ml-1 text-[0.6rem] font-bold uppercase tracking-wider text-gold">Toi</span>}
                     </p>
-                    <div className="mt-1 flex items-center gap-1" title={`${pawnsFinished} pion(s) arrivé(s)`}>
-                      {[0, 1, 2, 3].map((i) => (
+                    <div className="mt-1 flex flex-wrap items-center gap-1" title={`${pawnsFinished} pion(s) arrivé(s) sur ${totalPawns}`}>
+                      {Array.from({ length: totalPawns }, (_, i) => (
                         <span
                           key={i}
-                          className="h-1.5 w-3.5 rounded-full"
-                          style={{ background: i < pawnsFinished ? '#F5C451' : 'rgba(255,246,229,0.16)' }}
+                          className="h-1.5 rounded-full"
+                          style={{ width: totalPawns > 4 ? '0.55rem' : '0.85rem', background: i < pawnsFinished ? '#F5C451' : 'rgba(255,246,229,0.16)' }}
                         />
                       ))}
                       {(player.isBot || player.botControlled) && (
@@ -382,7 +506,7 @@ export function GameView({
                       <Clock className="h-2.5 w-2.5" /> {formatClock(remainingMs)}
                     </span>
                   )}
-                  <span className="sr-only">{COLOR_NAMES[player.color]}</span>
+                  <span className="sr-only">{chipColors.map((color) => COLOR_NAMES[color]).join(' et ')}</span>
                 </div>
               );
             })}
@@ -435,6 +559,51 @@ export function GameView({
       {state.phase !== 'finished' && (
         <footer className="hud-dock">
           <div className="mx-auto flex w-full max-w-xl flex-col items-center gap-2.5">
+            {african && state.phase === 'move' && legalMoves.length > 0 && onSelectPawn && (
+              <div className="w-full">
+                <p className="mb-1 text-center text-[0.62rem] font-bold uppercase tracking-[0.16em] text-gold/80">
+                  Coups possibles · flèche = recul, cadenas = pion bloqué
+                </p>
+                <div className="flex max-h-24 flex-wrap justify-center gap-1.5 overflow-y-auto">
+                  {legalMoves.map((move) => {
+                    const { action, hint } = moveLabel(move, state.diceValues ?? []);
+                    const dimmed = selectedPawn !== null && selectedPawn !== move.pawnId;
+                    return (
+                      <button
+                        key={move.id}
+                        type="button"
+                        onClick={() => {
+                          onSelectPawn(move.pawnId, move.id);
+                          setSelectedPawn(null);
+                        }}
+                        className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1.5 text-[0.68rem] font-bold transition active:scale-95 ${
+                          dimmed ? 'border-white/10 bg-white/[0.03] text-ivory/40' : 'border-gold/55 bg-gold/15 text-ivory shadow-[0_4px_14px_rgba(245,196,81,0.18)]'
+                        }`}
+                      >
+                        <span
+                          className="grid h-4 w-4 shrink-0 place-items-center rounded-full text-[0.5rem] text-night"
+                          style={{ background: COLOR_HEX[move.color] }}
+                          aria-hidden
+                        >
+                          {COLOR_SYMBOLS[move.color]}
+                        </span>
+                        {move.kind === 'free' ? (
+                          <Lock className="h-3 w-3 text-gold" />
+                        ) : move.backward ? (
+                          <Undo2 className="h-3 w-3 text-gold" />
+                        ) : (
+                          <ArrowUp className="h-3 w-3 text-gold" />
+                        )}
+                        <span>
+                          Pion {move.pawnId + 1} · {action}
+                        </span>
+                        {hint && <span className="rounded-full bg-night/65 px-1.5 py-0.5 text-[0.6rem] text-gold">{hint}</span>}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
             <div className="flex w-full items-center justify-center gap-2">
               {!onEmoji && <span className="hidden w-11 sm:block" aria-hidden />}
               <div className="glass min-w-0 flex-1 rounded-2xl px-3.5 py-2 text-center text-xs leading-snug text-ivory/85 sm:max-w-md sm:text-sm">
@@ -480,7 +649,7 @@ export function GameView({
             ) : canRoll ? (
               <button type="button" className="dice-button" data-pulse="true" onClick={onRoll} disabled={busy}>
                 {busy ? <Loader2 className="h-5 w-5 animate-spin" /> : <Dices className="h-5 w-5" />}
-                Lancer le dé
+                {african ? 'Lancer les dés' : 'Lancer le dé'}
               </button>
             ) : null}
           </div>
@@ -491,7 +660,7 @@ export function GameView({
       {state.phase === 'finished' && (
         <PodiumOverlay
           ranking={state.rankOrder}
-          players={players.map((p) => ({ ...p, isMe: p.color === meColor }))}
+          players={players.map((p) => ({ ...p, isMe: p.isMe || p.color === meColor }))}
           reward={mode === 'online' ? reward : null}
           mode={mode}
           meColor={meColor}

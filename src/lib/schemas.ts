@@ -11,8 +11,15 @@ export const guestSchema = z.object({
 
 export const emptySchema = z.object({});
 
+export const roomRulesSchema = z.object({
+  mode: z.enum(['classic', 'african']),
+  captureToFinish: z.boolean().optional(),
+  blockade: z.boolean().optional(),
+});
+
 export const createRoomSchema = z.object({
   maxPlayers: z.number().int().min(2, '2 joueurs minimum.').max(4, '4 joueurs maximum.'),
+  rules: roomRulesSchema.optional(),
 });
 
 export const roomCodeSchema = z
@@ -25,7 +32,11 @@ export const actionSchema = z.object({
   expectedVersion: z.number().int().min(0),
   action: z.discriminatedUnion('type', [
     z.object({ type: z.literal('roll') }),
-    z.object({ type: z.literal('move'), pawnId: z.number().int().min(0).max(3) }),
+    z.object({
+      type: z.literal('move'),
+      pawnId: z.number().int().min(0).max(3),
+      moveId: z.string().min(1).max(64).optional(),
+    }),
   ]),
 });
 

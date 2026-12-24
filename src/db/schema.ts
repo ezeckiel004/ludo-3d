@@ -12,7 +12,7 @@ import {
   timestamp,
   uniqueIndex,
 } from 'drizzle-orm/pg-core';
-import type { GameState } from '@/game/types';
+import type { GameRules, GameState } from '@/game/types';
 import type { AchievementId, CosmeticType, RewardSummary } from '@/lib/catalog';
 
 /* -------------------------------------------------------------------------- */
@@ -134,6 +134,10 @@ export const rooms = pgTable(
       .references(() => users.id, { onDelete: 'cascade' }),
     status: text('status').$type<'waiting' | 'playing' | 'finished'>().notNull().default('waiting'),
     maxPlayers: integer('max_players').notNull().default(4),
+    rules: jsonb('rules')
+      .$type<GameRules>()
+      .notNull()
+      .default({ mode: 'classic', captureToFinish: false, blockade: false }),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
     startedAt: timestamp('started_at', { withTimezone: true }),

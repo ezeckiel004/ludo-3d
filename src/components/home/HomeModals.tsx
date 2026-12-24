@@ -1,6 +1,7 @@
 'use client';
 
 import { FormEvent, ReactNode, useEffect, useMemo, useState } from 'react';
+import Link from 'next/link';
 import { motion } from 'framer-motion';
 import {
   ArrowRight,
@@ -35,6 +36,7 @@ import {
   type CosmeticType,
   type LeaderboardEntry,
   type ProfileData,
+  type RoomRules,
 } from '@/lib/catalog';
 import { COLOR_HEX, COLOR_SYMBOLS, type BotDifficulty, type Color } from '@/game/constants';
 import { formatNumber } from '@/lib/format';
@@ -438,9 +440,60 @@ export function SettingsModal({ onClose }: { onClose: () => void }) {
 /*  Salons en ligne                                                            */
 /* -------------------------------------------------------------------------- */
 
+/** Choix des règles (classique ou africaines + options de salon). */
+function RulesFields({ rules, onChange }: { rules: RoomRules; onChange: (rules: RoomRules) => void }) {
+  const african = rules.mode === 'african';
+  return (
+    <div>
+      <p className="mb-2 text-sm font-bold text-ivory/80">Règles de la partie</p>
+      <div className="grid grid-cols-2 gap-2">
+        {(['classic', 'african'] as const).map((mode) => (
+          <button
+            key={mode}
+            type="button"
+            className={`btn ${rules.mode === mode ? 'btn-gold' : 'btn-ghost'}`}
+            onClick={() => onChange({ ...rules, mode })}
+          >
+            {mode === 'classic' ? 'Ludo classique' : 'Règles africaines'}
+          </button>
+        ))}
+      </div>
+      {african && (
+        <div className="mt-2.5 space-y-2 rounded-2xl border border-gold/20 bg-gold/[0.06] p-3 text-sm">
+          <p className="text-[0.7rem] leading-relaxed text-ivory/60">
+            Deux dés, capture partout, recul pour capturer, couloirs adverses. À 2 joueurs, chacun contrôle 2 couleurs opposées.{' '}
+            <Link href="/regles" className="font-bold text-gold underline underline-offset-2">
+              Lire les règles
+            </Link>
+          </p>
+          <label className="flex items-start justify-between gap-3">
+            <span className="text-xs leading-snug text-ivory/75">Le pion qui capture file à l’arrivée</span>
+            <input
+              type="checkbox"
+              className="mt-0.5 h-4 w-4 shrink-0 accent-[#F5C451]"
+              checked={rules.captureToFinish}
+              onChange={(e) => onChange({ ...rules, captureToFinish: e.target.checked })}
+            />
+          </label>
+          <label className="flex items-start justify-between gap-3">
+            <span className="text-xs leading-snug text-ivory/75">Deux pions de même couleur forment un barrage</span>
+            <input
+              type="checkbox"
+              className="mt-0.5 h-4 w-4 shrink-0 accent-[#F5C451]"
+              checked={rules.blockade}
+              onChange={(e) => onChange({ ...rules, blockade: e.target.checked })}
+            />
+          </label>
+        </div>
+      )}
+    </div>
+  );
+}
+
 export function OnlineModal({ onClose, onJoined }: { onClose: () => void; onJoined: (code: string) => void }) {
   const [tab, setTab] = useState<'create' | 'join'>('create');
   const [maxPlayers, setMaxPlayers] = useState(4);
+  const [rules, setRules] = useState<RoomRules>({ mode: 'classic', captureToFinish: false, blockade: false });
   const [code, setCode] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -449,7 +502,7 @@ export function OnlineModal({ onClose, onJoined }: { onClose: () => void; onJoin
     setBusy(true);
     setError(null);
     try {
-      const result = await postJson<{ code: string }>('/api/rooms', { maxPlayers });
+      const result = await postJson<{ code: string }>('/api/rooms', { maxPlayers, rules });
       sound.play('click');
       onJoined(result.code);
     } catch (err) {
@@ -509,6 +562,7 @@ export function OnlineModal({ onClose, onJoined }: { onClose: () => void; onJoin
               ))}
             </div>
           </div>
+          <RulesFields rules={rules} onChange={setRules} />
           <p className="text-sm leading-relaxed text-ivory/60">
             Tu deviens l’hôte. Partage le code à 6 caractères ou le lien du salon. Tu peux lancer la partie dès que vous êtes 2.
           </p>
@@ -563,13 +617,25 @@ export function SoloModal({
   const [players, setPlayers] = useState(2);
   const [difficulty, setDifficulty] = useState<BotDifficulty>('medium');
   const [pseudo, setPseudo] = useState('Toi');
+  const [rules, setRules] = useState<RoomRules>({ mode: 'classic', captureToFinish: false, blockade: false });
 
-  const colors: Color[] = mode === 'bot' ? (Array.from({ length: players }, (_, i) => i as Color)) : defaultLocalColors(players);
-  const names = mode === 'bot' ? Array.from({ length: players }, (_, i) => (i === 0 ? pseudo.trim() || 'Toi' : BOT_NAMES[i - 1] ?? `Bot ${i}`)) : colors.map((_, i) => `Joueur ${i + 1}`);
+  const africanTeams = rules.mode === 'african' && players === 2;
+  const colors: Color[] = africanTeams
+    ? [0, 1]
+    : mode === 'bot'
+      ? Array.from({ length: players }, (_, i) => i as Color)
+      : defaultLocalColors(players);
+  const names = africanTeams
+    ? mode === 'bot'
+      ? [pseudo.trim() || 'Toi', BOT_NAMES[0] ?? 'Ada']
+      : ['Joueur 1', 'Joueur 2']
+    : mode === 'bot'
+      ? Array.from({ length: players }, (_, i) => (i === 0 ? pseudo.trim() || 'Toi' : BOT_NAMES[i - 1] ?? `Bot ${i}`))
+      : colors.map((_, i) => `Joueur ${i + 1}`);
 
   const start = () => {
     sound.play('click');
-    onStart(buildSetup(mode, players, mode === 'bot' ? [pseudo] : [], difficulty));
+    onStart(buildSetup(mode, players, mode === 'bot' ? [pseudo] : [], difficulty, rules));
   };
 
   return (
@@ -619,17 +685,26 @@ export function SoloModal({
           </>
         )}
 
+        <RulesFields rules={rules} onChange={setRules} />
+
         <div className="rounded-2xl border border-white/10 bg-white/[0.03] p-3.5">
           <p className="mb-2 text-xs font-bold uppercase tracking-wider text-ivory/45">Ordre de jeu</p>
           <div className="flex flex-wrap gap-2">
-            {names.map((name, index) => (
-              <span key={index} className="inline-flex items-center gap-1.5 rounded-full border border-white/10 bg-night/50 px-2.5 py-1 text-xs text-ivory/80">
-                <span className="color-dot !h-5 !w-5 !text-[0.6rem]" style={{ background: COLOR_HEX[colors[index]!] }}>
-                  {COLOR_SYMBOLS[colors[index]!]}
+            {names.map((name, index) => {
+              const chipColors: Color[] = africanTeams ? (index === 0 ? [0, 2] : [1, 3]) : [colors[index]!];
+              return (
+                <span key={index} className="inline-flex items-center gap-1.5 rounded-full border border-white/10 bg-night/50 px-2.5 py-1 text-xs text-ivory/80">
+                  <span className="flex items-center gap-0.5">
+                    {chipColors.map((color) => (
+                      <span key={color} className="color-dot !h-5 !w-5 !text-[0.6rem]" style={{ background: COLOR_HEX[color] }}>
+                        {COLOR_SYMBOLS[color]}
+                      </span>
+                    ))}
+                  </span>
+                  {name}
                 </span>
-                {name}
-              </span>
-            ))}
+              );
+            })}
           </div>
           <p className="mt-2.5 text-xs leading-relaxed text-ivory/45">
             {mode === 'bot' ? 'Les bots jouent automatiquement après un court instant.' : 'Le plateau passe de main en main. Les récompenses en ligne ne s’appliquent pas ici.'}

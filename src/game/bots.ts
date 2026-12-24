@@ -1,5 +1,5 @@
 import { FINISH_POSITION, type BotDifficulty, type Color } from './constants';
-import { currentPlayer, getLegalMoves, globalCell, isSafeCell } from './engine';
+import { currentPlayer, getLegalMoves, globalCell, isAfrican, isSafeCell, rulesOf } from './engine';
 import type { GameState, LegalMove, PlayerState } from './types';
 
 export type Rng = () => number;
@@ -35,15 +35,19 @@ function threatsOnCell(state: GameState, color: Color, cell: number): number {
 /** Nombre de pions adverses qui menacent la case actuelle d'un pion. */
 function threatsOnPawn(state: GameState, player: PlayerState, pawnId: number): number {
   const pawn = player.pawns[pawnId];
-  if (!pawn || pawn.pos < 0 || pawn.pos > 50) return 0;
+  if (!pawn || pawn.lane != null || pawn.pos < 0 || pawn.pos > 50) return 0;
   const cell = globalCell(player.color, pawn.pos);
-  if (cell === null || isSafeCell(cell)) return 0;
-  // Deux pions de même couleur sont protégés.
+  if (cell === null) return 0;
+  const african = isAfrican(state);
+  // Mode classique : les cases sûres protègent. Règles africaines : capture partout.
+  if (!african && isSafeCell(cell)) return 0;
+  // Deux pions de même couleur sur une case s'y protègent (en classique).
   const sameCell = player.pawns.filter((candidate) => {
-    if (candidate.pos < 0 || candidate.pos > 50) return false;
+    if (candidate.lane != null || candidate.pos < 0 || candidate.pos > 50) return false;
     return globalCell(player.color, candidate.pos) === cell;
   }).length;
-  if (sameCell >= 2) return 0;
+  if (!african && sameCell >= 2) return 0;
+  if (african && sameCell >= 2 && rulesOf(state).blockade) return 0;
   return threatsOnCell(state, player.color, cell);
 }
 
@@ -51,6 +55,12 @@ export function scoreMove(state: GameState, move: LegalMove, difficulty: BotDiff
   if (difficulty === 'easy') {
     // Facile : uniquement du bruit, avec une petite préférence pour avancer.
     return rng() * 10 + move.to * 0.05;
+  }
+
+  const african = isAfrican(state);
+  if (move.kind === 'free') {
+    // Libérer un pion bloqué dans un couloir adverse est toujours utile.
+    return 70 + rng() * 6;
   }
 
   let score = 0;
@@ -66,23 +76,29 @@ export function scoreMove(state: GameState, move: LegalMove, difficulty: BotDiff
   }
   if (move.finished) score += difficulty === 'hard' ? 150 : 110;
   if (move.entered) score += difficulty === 'hard' ? 42 : 50;
-  if (move.to >= 51 && move.to < FINISH_POSITION) score += 38; // couloir final, à l'abri
+  if (move.laneTarget != null) {
+    // Règles africaines : entrer dans un couloir adverse capture mais bloque le pion.
+    score -= difficulty === 'hard' ? 30 : 15;
+  } else if (move.to >= 51 && move.to < FINISH_POSITION) {
+    score += 38; // couloir final, à l'abri
+  }
   if (move.to === FINISH_POSITION) score += 20;
+  if (move.backward) score -= 15; // reculer reste un choix de dernier recours
 
   // Avancer vers l'arrivée.
   score += move.to * (difficulty === 'hard' ? 0.65 : 0.35);
 
   const player = currentPlayer(state);
   const destCell = move.to <= 50 ? globalCell(move.color, move.to) : null;
-  const destSafe = destCell !== null && isSafeCell(destCell);
+  const destSafe = !african && destCell !== null && isSafeCell(destCell);
 
-  if (destCell !== null) {
+  if (destCell !== null && move.laneTarget == null) {
     const sameDest = player.pawns.filter((pawn, index) => {
       if (index === move.pawnId) return false;
-      if (pawn.pos < 0 || pawn.pos > 50) return false;
+      if (pawn.lane != null || pawn.pos < 0 || pawn.pos > 50) return false;
       return globalCell(player.color, pawn.pos) === destCell;
     }).length;
-    const protectedDest = sameDest >= 1; // ils seront au moins deux sur la case
+    const protectedDest = sameDest >= 1 && (!african || rulesOf(state).blockade); // ils seront au moins deux sur la case
 
     if (destSafe) {
       score += difficulty === 'hard' ? 34 : 18;
@@ -109,7 +125,7 @@ export function scoreMove(state: GameState, move: LegalMove, difficulty: BotDiff
 }
 
 function movingAwayFromThreat(state: GameState, move: LegalMove, destCell: number): boolean {
-  if (move.from < 0 || move.from > 50) return false;
+  if (move.from < 0 || move.from > 50 || move.backward) return false;
   const fromCell = globalCell(move.color, move.from);
   return fromCell !== null && fromCell !== destCell;
 }

@@ -234,10 +234,12 @@ function YardSymbol({ color, x, z, y, gold }: { color: Color; x: number; z: numb
 
 export interface BoardModelProps {
   skin: BoardSkin;
+  /** Affiche les étoiles des cases sûres (masqué en règles africaines où tout est capturable). */
+  showSafe?: boolean;
 }
 
 /** Plateau de Ludo premium : bois verni, ivoire, dorures, symboes et étoiles. */
-export function BoardModel({ skin }: BoardModelProps) {
+export function BoardModel({ skin, showSafe = true }: BoardModelProps) {
   const theme = THEMES[skin];
   const woodTexture = useMemo(() => makeWoodTexture(theme), [theme]);
   const triangles = useMemo(
@@ -344,7 +346,7 @@ export function BoardModel({ skin }: BoardModelProps) {
       {TRACK_COORDS.map((coord, index) => {
         const [x, z] = gridToWorld(coord);
         const startColor = START_COLORS[index];
-        const isStar = STAR_CELLS.includes(index);
+        const isStar = showSafe && STAR_CELLS.includes(index);
         const isStart = startColor !== undefined;
         const color = isStart ? COLOR_HEX[startColor] : index % 2 === 0 ? theme.cellA : theme.cellB;
         return (
@@ -368,7 +370,7 @@ export function BoardModel({ skin }: BoardModelProps) {
             {isStar && (
               <Star x={x} z={z} color={theme.gold} rotation={index * 0.6} />
             )}
-            {isStart && (
+            {isStart && showSafe && (
               <Star
                 x={x}
                 z={z}

@@ -1,9 +1,28 @@
 import type { BotDifficulty, Color } from './constants';
 
+export type RulesetId = 'classic' | 'african';
+
+/** Règles d'une partie. Les options ne s'appliquent qu'au mode « Règles africaines ». */
+export interface GameRules {
+  mode: RulesetId;
+  /** Le pion qui capture file à l'arrivée (sauf capture dans un couloir adverse). */
+  captureToFinish?: boolean;
+  /** Deux pions de même couleur sur une case forment un barrage infranchissable. */
+  blockade?: boolean;
+}
+
+export const CLASSIC_RULES: GameRules = { mode: 'classic', captureToFinish: false, blockade: false };
+export const AFRICAN_DEFAULT_RULES: GameRules = { mode: 'african', captureToFinish: false, blockade: false };
+
 export interface PawnState {
   id: number;
   /** -1 = base, 0..50 = piste, 51..55 = couloir final, 56 = arrivée. */
   pos: number;
+  /**
+   * Couloir adverse dans lequel le pion est bloqué (règle africaine 9).
+   * Absent ou null : le pion est sur la piste, dans sa base, son couloir ou arrivé.
+   */
+  lane?: Color | null;
 }
 
 export interface PlayerState {
@@ -11,6 +30,8 @@ export interface PlayerState {
   name: string;
   isBot: boolean;
   botDifficulty?: BotDifficulty;
+  /** Équipe (règles africaines à 2 joueurs : deux couleurs opposées par joueur). */
+  team?: number;
   pawns: PawnState[];
   captures: number;
   pawnsFinished: number;
@@ -24,7 +45,11 @@ export interface CaptureRef {
   pawnId: number;
 }
 
+export type MoveKind = 'move' | 'free';
+
 export interface LegalMove {
+  /** Identifiant stable pour choisir précisément ce coup (dés utilisés, direction, couloir). */
+  id: string;
   color: Color;
   pawnId: number;
   from: number;
@@ -34,10 +59,18 @@ export interface LegalMove {
   captures: CaptureRef[];
   finished: boolean;
   entered: boolean;
+  /** Dés consommés : 1 = premier dé, 2 = second dé, 3 = somme des deux (ou double 6 pour libérer). */
+  diceMask: number;
+  /** 'free' : libère un pion bloqué dans un couloir adverse sur un double 6. */
+  kind: MoveKind;
+  /** Recul d'une valeur de dé uniquement pour capturer (règle africaine 8). */
+  backward: boolean;
+  /** Couloir adverse dans lequel le pion entre pour capturer (règle africaine 9). */
+  laneTarget: Color | null;
 }
 
 export type GameEvent =
-  | { seq: number; type: 'roll'; color: Color; dice: number; cancelled?: boolean }
+  | { seq: number; type: 'roll'; color: Color; dice: number; dice2?: number; cancelled?: boolean }
   | {
       seq: number;
       type: 'move';
@@ -49,10 +82,16 @@ export type GameEvent =
       captures: CaptureRef[];
       finished: boolean;
       entered: boolean;
+      diceMask?: number;
+      dice2?: number;
+      backward?: boolean;
+      /** Couloir dont les cases (51..55) servent à dessiner le trajet. */
+      lane?: Color | null;
+      kind?: MoveKind;
     }
   | { seq: number; type: 'capture'; color: Color; pawnId: number; byColor: Color; byPawnId: number }
   | { seq: number; type: 'finish'; color: Color; pawnId: number }
-  | { seq: number; type: 'no_move'; color: Color; dice: number }
+  | { seq: number; type: 'no_move'; color: Color; dice: number; dice2?: number }
   | { seq: number; type: 'triple_six'; color: Color }
   | {
       seq: number;
@@ -61,7 +100,7 @@ export type GameEvent =
       toColor: Color | null;
       reason: 'normal' | 'no_move' | 'triple_six' | 'timeout';
     }
-  | { seq: number; type: 'bonus'; color: Color; reason: 'six' | 'capture' | 'finish' }
+  | { seq: number; type: 'bonus'; color: Color; reason: 'six' | 'capture' | 'finish' | 'double_six' }
   | { seq: number; type: 'game_over'; ranking: Color[] };
 
 /** Événement sans son numéro de séquence (fourni par le moteur). */
@@ -71,6 +110,13 @@ export type NewGameEvent = GameEvent extends infer T
     : never
   : never;
 
+export interface SeatRef {
+  /** Place dans le salon (room_players.slot). */
+  slot: number;
+  /** Couleur moteur jouée par cette place. */
+  color: Color;
+}
+
 export interface GameState {
   players: PlayerState[];
   /** Index dans players. */
@@ -78,7 +124,7 @@ export interface GameState {
   phase: GamePhase;
   dice: number | null;
   lastRoll: number | null;
-  /** Nombre de 6 consécutifs depuis le début de la chaîne de lancers. */
+  /** Nombre de 6 consécutifs depuis le début de la chaîne de lancers (mode classique). */
   sixStreak: number;
   /** Couleurs dans l'ordre d'arrivée (1er, 2e, 3e…). */
   rankOrder: Color[];
@@ -89,6 +135,16 @@ export interface GameState {
   autoMoveAt?: number | null;
   /** Horodatage serveur (ms) de fin du tour en ligne (30 s). */
   turnDeadline?: number | null;
+  /** Règles de la partie (absent = mode classique). */
+  rules?: GameRules;
+  /** Mode africain : valeurs des dés restant à jouer pour le tour en cours. */
+  diceValues?: number[] | null;
+  /** Mode africain : paire de dés du lancer actif (null hors lancer actif). */
+  dicePair?: [number, number] | null;
+  /** Mode africain : dernière paire de dés affichée. */
+  lastPair?: [number, number] | null;
+  /** Mode africain à 2 joueurs : correspondance place de salon → couleur moteur. */
+  seats?: SeatRef[];
 }
 
 export interface PlayerConfig {
@@ -96,6 +152,7 @@ export interface PlayerConfig {
   name?: string;
   isBot?: boolean;
   botDifficulty?: BotDifficulty;
+  team?: number;
 }
 
 export interface MoveResult {

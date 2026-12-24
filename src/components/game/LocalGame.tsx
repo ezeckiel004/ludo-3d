@@ -2,14 +2,16 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { Bot, Users } from 'lucide-react';
+import Link from 'next/link';
+import { BookOpen, Bot, Users } from 'lucide-react';
 import { GameView } from '@/components/game/GameView';
 import { applyMove, applyRoll, createInitialState, currentPlayer, getLegalMoves } from '@/game/engine';
-import { AUTO_MOVE_DELAY_MS, type BotDifficulty, type Color } from '@/game/constants';
+import { AUTO_MOVE_DELAY_MS, COLOR_HEX, COLOR_SYMBOLS, type BotDifficulty, type Color } from '@/game/constants';
 import { chooseBotMove } from '@/game/bots';
 import type { GameState, PlayerConfig } from '@/game/types';
 import { useGameAnimator } from '@/hooks/useGameAnimator';
 import { useReducedMotionSetting } from '@/hooks/useReducedMotion';
+import { RULESET_LABELS, type RoomRules } from '@/lib/catalog';
 import {
   BOT_NAMES,
   buildSetup,
@@ -22,6 +24,7 @@ import {
 } from '@/lib/local-game';
 import { sound } from '@/lib/sound';
 import { useProfileStore } from '@/store/useProfile';
+import { useSettings } from '@/store/useSettings';
 
 interface LocalMatch {
   setup: LocalGameSetup;
@@ -30,24 +33,47 @@ interface LocalMatch {
 }
 
 function buildConfigs(setup: LocalGameSetup): PlayerConfig[] {
+  const african = setup.rules.mode === 'african';
+  const nameOf = (index: number, fallback: string) => setup.names[index]?.trim() || fallback;
+
   if (setup.mode === 'bot') {
+    if (african && setup.players === 2) {
+      // Règle 1 : à 2 joueurs, l'humain joue rouge + jaune contre le bot vert + bleu.
+      const human = nameOf(0, 'Toi');
+      const bot = BOT_NAMES[0] ?? 'Bot 1';
+      return [
+        { color: 0, name: human, isBot: false, team: 0 },
+        { color: 1, name: bot, isBot: true, botDifficulty: setup.difficulty, team: 1 },
+        { color: 2, name: human, isBot: false, team: 0 },
+        { color: 3, name: bot, isBot: true, botDifficulty: setup.difficulty, team: 1 },
+      ];
+    }
     const colors: Color[] = Array.from({ length: setup.players }, (_, i) => i as Color);
     return colors.map((color, index) => {
-      if (index === 0) {
-        return { color, name: setup.names[0] || 'Toi', isBot: false };
-      }
+      if (index === 0) return { color, name: nameOf(0, 'Toi'), isBot: false };
       return {
         color,
-        name: setup.names[index] || BOT_NAMES[index - 1] || `Bot ${index}`,
+        name: nameOf(index, BOT_NAMES[index - 1] ?? `Bot ${index}`),
         isBot: true,
         botDifficulty: setup.difficulty,
       };
     });
   }
+
+  if (african && setup.players === 2) {
+    const first = nameOf(0, 'Joueur 1');
+    const second = nameOf(1, 'Joueur 2');
+    return [
+      { color: 0, name: first, isBot: false, team: 0 },
+      { color: 1, name: second, isBot: false, team: 1 },
+      { color: 2, name: first, isBot: false, team: 0 },
+      { color: 3, name: second, isBot: false, team: 1 },
+    ];
+  }
   const colors = defaultLocalColors(setup.players);
   return colors.map((color, index) => ({
     color,
-    name: setup.names[index] || `Joueur ${index + 1}`,
+    name: nameOf(index, `Joueur ${index + 1}`),
     isBot: false,
   }));
 }
@@ -61,6 +87,7 @@ const DIFFICULTY_LABELS: Record<BotDifficulty, string> = {
 export function LocalGame({ mode }: { mode: LocalGameMode }) {
   const router = useRouter();
   const reducedMotion = useReducedMotionSetting();
+  const cameraFollow = useSettings((s) => s.cameraFollow);
   const profile = useProfileStore((s) => s.profile);
   const fetchProfile = useProfileStore((s) => s.fetchProfile);
 
@@ -94,13 +121,16 @@ export function LocalGame({ mode }: { mode: LocalGameMode }) {
     return () => clearAuto();
   }, [fetchProfile, clearAuto]);
 
-  const scheduleAuto = useCallback((fn: () => void, delay: number) => {
-    clearAuto();
-    autoTimerRef.current = setTimeout(() => {
-      autoTimerRef.current = null;
-      fn();
-    }, delay);
-  }, [clearAuto]);
+  const scheduleAuto = useCallback(
+    (fn: () => void, delay: number) => {
+      clearAuto();
+      autoTimerRef.current = setTimeout(() => {
+        autoTimerRef.current = null;
+        fn();
+      }, delay);
+    },
+    [clearAuto],
+  );
 
   function scheduleForState(next: GameState): void {
     if (next.phase === 'finished' || !matchRef.current) return;
@@ -117,7 +147,7 @@ export function LocalGame({ mode }: { mode: LocalGameMode }) {
           const only = getLegalMoves(currentState)[0];
           if (!only) return;
           try {
-            const result = applyMove(currentState, only.color, only.pawnId);
+            const result = applyMove(currentState, only.color, only.pawnId, only.id);
             stateRef.current = result.state;
             ingest(result.state);
           } catch {
@@ -137,6 +167,13 @@ export function LocalGame({ mode }: { mode: LocalGameMode }) {
     }
   }
 
+  function rollFor(state: GameState): GameState {
+    if (state.rules?.mode === 'african') {
+      return applyRoll(state, randomLocalDice(), randomLocalDice());
+    }
+    return applyRoll(state, randomLocalDice());
+  }
+
   function botAct(): void {
     const state = stateRef.current;
     const activeMatch = matchRef.current;
@@ -145,13 +182,13 @@ export function LocalGame({ mode }: { mode: LocalGameMode }) {
     if (!current.isBot) return;
     try {
       if (state.phase === 'roll') {
-        const next = applyRoll(state, randomLocalDice());
+        const next = rollFor(state);
         stateRef.current = next;
         ingest(next);
       } else if (state.phase === 'move') {
         const move = chooseBotMove(state, activeMatch.setup.difficulty, Math.random);
         if (!move) return;
-        const result = applyMove(state, move.color, move.pawnId);
+        const result = applyMove(state, move.color, move.pawnId, move.id);
         stateRef.current = result.state;
         ingest(result.state);
       }
@@ -164,7 +201,7 @@ export function LocalGame({ mode }: { mode: LocalGameMode }) {
     (setup: LocalGameSetup) => {
       clearAuto();
       const configs = buildConfigs(setup);
-      const initial = createInitialState(configs);
+      const initial = createInitialState(configs, setup.rules);
       const nextMatch: LocalMatch = { setup, configs, initial };
       matchRef.current = nextMatch;
       stateRef.current = initial;
@@ -192,7 +229,7 @@ export function LocalGame({ mode }: { mode: LocalGameMode }) {
     const current = currentPlayer(state);
     if (current.isBot) return;
     try {
-      const next = applyRoll(state, randomLocalDice());
+      const next = rollFor(state);
       stateRef.current = next;
       ingest(next);
     } catch {
@@ -200,14 +237,14 @@ export function LocalGame({ mode }: { mode: LocalGameMode }) {
     }
   };
 
-  const handleSelectPawn = (pawnId: number) => {
+  const handleSelectPawn = (pawnId: number, moveId?: string) => {
     if (!matchRef.current || isAnimating || anim) return;
     const state = stateRef.current;
     if (state.phase !== 'move') return;
     const current = currentPlayer(state);
     if (current.isBot) return;
     try {
-      const result = applyMove(state, current.color, pawnId);
+      const result = applyMove(state, current.color, pawnId, moveId);
       stateRef.current = result.state;
       ingest(result.state);
     } catch {
@@ -228,22 +265,30 @@ export function LocalGame({ mode }: { mode: LocalGameMode }) {
     activeMatch && !anim && !isAnimating && display.phase === 'move' && humanTurn && current ? current.color : null;
   const canRoll = Boolean(activeMatch) && !anim && !isAnimating && display.phase === 'roll' && humanTurn;
 
+  const african = activeMatch?.setup.rules.mode === 'african';
+  const activeTurnColor = display.players[display.turn]?.color ?? null;
+  // Caméra : vue du joueur (bots : couleur principale 0). En local, elle suit le tour si l'option est active.
+  const viewColor: Color | null = mode === 'bot' ? 0 : cameraFollow ? activeTurnColor : null;
+
   let statusText = '';
   if (activeMatch && display.phase !== 'finished') {
-    if (anim?.kind === 'roll') statusText = 'Le dé roule…';
+    if (anim?.kind === 'roll') statusText = african ? 'Les dés roulent…' : 'Le dé roule…';
     else if (anim?.kind === 'move') {
       statusText = anim.captures.length > 0 ? 'Capture !' : anim.finished ? 'Pion arrivé !' : 'Le pion avance…';
     } else if (current?.isBot) {
       const legal = display.phase === 'move' ? getLegalMoves(display) : [];
       statusText = display.phase === 'move' && legal.length === 1 ? `${current.name} : coup unique automatique…` : `${current.name} réfléchit…`;
     } else if (display.phase === 'roll') {
-      statusText = `À ${current?.name ?? 'toi'} de lancer le dé.`;
+      statusText = african ? `À ${current?.name ?? 'toi'} de lancer les deux dés.` : `À ${current?.name ?? 'toi'} de lancer le dé.`;
     } else if (display.phase === 'move') {
       const legal = getLegalMoves(display);
-      statusText =
-        legal.length === 1
-          ? 'Coup unique : le pion est joué automatiquement…'
-          : `Dé ${display.lastRoll ?? ''} — choisis un pion doré.`;
+      if (legal.length === 1) {
+        statusText = 'Coup unique : le pion est joué automatiquement…';
+      } else if (african && display.lastPair) {
+        statusText = `Dés ${display.lastPair[0]} + ${display.lastPair[1]} — choisis un coup possible.`;
+      } else {
+        statusText = `Dé ${display.lastRoll ?? ''} — choisis un pion doré.`;
+      }
     }
   }
 
@@ -256,22 +301,27 @@ export function LocalGame({ mode }: { mode: LocalGameMode }) {
     return <LocalSetup mode={mode} onStart={beginGame} onBack={() => router.push('/')} />;
   }
 
-  const title = mode === 'bot' ? `Défi ordinateur · ${DIFFICULTY_LABELS[activeMatch.setup.difficulty]}` : `Partie locale · ${activeMatch.setup.players} joueurs`;
+  const rulesLabel = RULESET_LABELS[activeMatch.setup.rules.mode];
+  const title =
+    mode === 'bot'
+      ? `Défi ordinateur · ${DIFFICULTY_LABELS[activeMatch.setup.difficulty]}`
+      : `Partie locale · ${activeMatch.setup.players} joueurs`;
 
   return (
     <GameView
       mode={mode}
       state={display}
       anim={anim}
-      players={display.players.map((p, index) => ({
+      players={display.players.map((p) => ({
         color: p.color,
         name: p.name,
         isBot: p.isBot,
-        isMe: mode === 'bot' && index === 0,
+        isMe: mode === 'bot' && !p.isBot,
       }))}
       meColor={mode === 'bot' ? 0 : null}
-      title={title}
-      subtitle={mode === 'bot' ? 'Contre l’ordinateur' : 'Partie locale'}
+      viewColor={viewColor}
+      title={`${title} · ${rulesLabel}`}
+      subtitle={african ? 'Règles africaines' : mode === 'bot' ? 'Contre l’ordinateur' : 'Partie locale'}
       equipped={profile?.equipped ?? null}
       interactiveColor={interactiveColor}
       onSelectPawn={handleSelectPawn}
@@ -282,6 +332,69 @@ export function LocalGame({ mode }: { mode: LocalGameMode }) {
       onRematch={handleRematch}
       isHost
     />
+  );
+}
+
+/* -------------------------------------------------------------------------- */
+/*  Écran de configuration locale / bots                                      */
+/* -------------------------------------------------------------------------- */
+
+function RulesPicker({ rules, onChange }: { rules: RoomRules; onChange: (rules: RoomRules) => void }) {
+  const african = rules.mode === 'african';
+  return (
+    <div className="mt-5">
+      <p className="mb-2 text-sm font-bold text-ivory/80">Règles de la partie</p>
+      <div className="grid grid-cols-2 gap-2">
+        {(['classic', 'african'] as const).map((mode) => (
+          <button
+            key={mode}
+            type="button"
+            className={`btn ${rules.mode === mode ? 'btn-gold' : 'btn-ghost'}`}
+            onClick={() => onChange({ ...rules, mode })}
+          >
+            {mode === 'classic' ? 'Ludo classique' : 'Règles africaines'}
+          </button>
+        ))}
+      </div>
+      {african && (
+        <div className="mt-3 space-y-2 rounded-2xl border border-gold/20 bg-gold/[0.06] p-3.5 text-sm">
+          <p className="flex items-start gap-2 text-xs leading-relaxed text-ivory/65">
+            <BookOpen className="mt-0.5 h-4 w-4 shrink-0 text-gold" />
+            <span>
+              Deux dés, capture partout, recul pour capturer, couloirs adverses. À 2 joueurs, chacun contrôle 2 couleurs opposées
+              (rouge + jaune contre vert + bleu).{' '}
+              <Link href="/regles" className="font-bold text-gold underline underline-offset-2">
+                Lire les règles
+              </Link>
+            </span>
+          </p>
+          <label className="flex items-start justify-between gap-3">
+            <span className="text-xs leading-snug text-ivory/75">
+              Le pion qui capture file à l’arrivée
+              <span className="block text-[0.68rem] text-ivory/45">Ne s’applique pas dans un couloir adverse.</span>
+            </span>
+            <input
+              type="checkbox"
+              className="mt-0.5 h-4 w-4 shrink-0 accent-[#F5C451]"
+              checked={rules.captureToFinish}
+              onChange={(e) => onChange({ ...rules, captureToFinish: e.target.checked })}
+            />
+          </label>
+          <label className="flex items-start justify-between gap-3">
+            <span className="text-xs leading-snug text-ivory/75">
+              Deux pions de même couleur forment un barrage
+              <span className="block text-[0.68rem] text-ivory/45">Les adversaires ne peuvent ni passer ni capturer.</span>
+            </span>
+            <input
+              type="checkbox"
+              className="mt-0.5 h-4 w-4 shrink-0 accent-[#F5C451]"
+              checked={rules.blockade}
+              onChange={(e) => onChange({ ...rules, blockade: e.target.checked })}
+            />
+          </label>
+        </div>
+      )}
+    </div>
   );
 }
 
@@ -297,15 +410,34 @@ function LocalSetup({
   const [players, setPlayers] = useState(2);
   const [difficulty, setDifficulty] = useState<BotDifficulty>('medium');
   const [names, setNames] = useState<string[]>(['', '', '', '']);
+  const [rules, setRules] = useState<RoomRules>({ mode: 'classic', captureToFinish: false, blockade: false });
 
+  const africanTeams = rules.mode === 'african' && players === 2;
   const preview = useMemo(() => {
+    if (africanTeams) {
+      const first = mode === 'bot' ? names[0]?.trim() || 'Toi' : `Joueur 1`;
+      const second = mode === 'bot' ? BOT_NAMES[0] ?? 'Ada' : 'Joueur 2';
+      return [first, second];
+    }
     if (mode === 'bot') {
-      return Array.from({ length: players }, (_, i) => (i === 0 ? 'Toi' : BOT_NAMES[i - 1] ?? `Bot ${i}`));
+      return Array.from({ length: players }, (_, i) => (i === 0 ? names[0]?.trim() || 'Toi' : BOT_NAMES[i - 1] ?? `Bot ${i}`));
     }
     return defaultLocalColors(players).map((_, i) => `Joueur ${i + 1}`);
-  }, [mode, players]);
+  }, [africanTeams, mode, names, players]);
 
-  const start = () => onStart(buildSetup(mode, players, names, difficulty));
+  const start = () => {
+    if (mode === 'bot') {
+      // En 2 joueurs africains, le bot a son propre nom par défaut.
+      onStart(buildSetup(mode, players, [names[0] ?? '', '', '', ''], difficulty, rules));
+    } else {
+      onStart(buildSetup(mode, players, names, difficulty, rules));
+    }
+  };
+
+  const previewColors: Color[][] = africanTeams ? [[0, 2], [1, 3]] : preview.map((_, i) => {
+    if (mode === 'bot') return [i as Color];
+    return [defaultLocalColors(players)[i]!];
+  });
 
   return (
     <div className="min-h-dvh px-4 py-8 sm:py-14">
@@ -340,6 +472,8 @@ function LocalSetup({
             </div>
           </div>
 
+          <RulesPicker rules={rules} onChange={setRules} />
+
           {mode === 'bot' && (
             <div className="mt-5">
               <p className="mb-2 text-sm font-bold text-ivory/80">Difficulté des bots</p>
@@ -356,10 +490,14 @@ function LocalSetup({
           <div className="mt-5 space-y-2">
             <p className="text-sm font-bold text-ivory/80">{mode === 'bot' ? 'Ton pseudo' : 'Pseudos (facultatif)'}</p>
             {mode === 'local' ? (
-              preview.map((fallback, i) => (
+              (africanTeams ? preview : preview).map((fallback, i) => (
                 <div key={i} className="flex items-center gap-2">
-                  <span className="color-dot" style={{ background: ['#E5383B', '#2DBE60', '#FFC22E', '#2F7DF6'][i] }}>
-                    {['◆', '▲', '●', '■'][i]}
+                  <span className="flex shrink-0 items-center gap-1">
+                    {previewColors[i]!.map((color) => (
+                      <span key={color} className="color-dot" style={{ background: COLOR_HEX[color] }} title={['Rubis', 'Émeraude', 'Soleil', 'Saphir'][color]}>
+                        {COLOR_SYMBOLS[color]}
+                      </span>
+                    ))}
                   </span>
                   <input
                     className="field"
@@ -384,9 +522,13 @@ function LocalSetup({
           <div className="mt-5 flex items-center gap-3 rounded-2xl border border-white/10 bg-white/[0.03] p-3 text-xs text-ivory/60">
             {mode === 'bot' ? <Bot className="h-5 w-5 shrink-0 text-gold" /> : <Users className="h-5 w-5 shrink-0 text-gold" />}
             <span>
-              {mode === 'bot'
-                ? `Toi (Rubis) contre ${preview.slice(1).join(', ') || 'un bot'}.`
-                : preview.join(' · ')}
+              {africanTeams
+                ? mode === 'bot'
+                  ? `${preview[0]} (Rubis + Soleil) contre ${preview[1]} (Émeraude + Saphir).`
+                  : `${preview[0]} (Rubis + Soleil) contre ${preview[1]} (Émeraude + Saphir).`
+                : mode === 'bot'
+                  ? `Toi (Rubis) contre ${preview.slice(1).join(', ') || 'un bot'}.`
+                  : preview.join(' · ')}
             </span>
           </div>
 

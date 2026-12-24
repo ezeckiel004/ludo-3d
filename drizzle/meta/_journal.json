@@ -8,6 +8,13 @@
       "when": 1798109393988,
       "tag": "0000_kind_thor",
       "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "7",
+      "when": 1798124026685,
+      "tag": "0001_legal_masque",
+      "breakpoints": true
     }
   ]
 }

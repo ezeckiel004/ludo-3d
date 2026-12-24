@@ -111,6 +111,8 @@ export function useGameAnimator(options: AnimatorOptions): AnimatorApi {
         to: moveEvent.to,
         path: [...moveEvent.path],
         dice: rollEvent?.dice ?? next.lastRoll,
+        dice2: moveEvent.dice2 ?? rollEvent?.dice2 ?? null,
+        lane: moveEvent.lane ?? null,
         captures: moveEvent.captures.map((c) => ({ ...c })),
         finished: moveEvent.finished,
         entered: moveEvent.entered,
@@ -138,7 +140,7 @@ export function useGameAnimator(options: AnimatorOptions): AnimatorApi {
     if (rollEvent) {
       const duration = reduced ? 220 : 1020;
       const start = performance.now() + 20;
-      setAnim({ kind: 'roll', face: rollEvent.dice, start, duration, nonce: rollEvent.seq });
+      setAnim({ kind: 'roll', face: rollEvent.dice, face2: rollEvent.dice2, start, duration, nonce: rollEvent.seq });
       sfx('dice');
       if (hasTripleSix) schedule(() => sfx('error'), 20 + duration * 0.82);
       schedule(() => commit(next, token), 20 + duration + 40);

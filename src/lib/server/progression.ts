@@ -8,7 +8,8 @@ import {
   userCosmetics,
   xpEvents,
 } from '@/db/schema';
-import type { GameState } from '@/game/types';
+import { seatSlotOf } from '@/game/engine';
+import type { GameState, PlayerState } from '@/game/types';
 import { HttpError } from '@/lib/server/errors';
 import {
   ACHIEVEMENTS,
@@ -227,9 +228,16 @@ export async function awardGameRewards(tx: Tx, params: GameRewardParams): Promis
     .select({ userId: roomPlayers.userId, slot: roomPlayers.slot })
     .from(roomPlayers)
     .where(eq(roomPlayers.roomId, roomId));
-  const userIdByColor = new Map<number, string>();
+  const userIdBySeat = new Map<number, string>();
   for (const row of seated) {
-    if (row.slot >= 0 && row.slot <= 3) userIdByColor.set(row.slot, row.userId);
+    if (row.slot >= 0 && row.slot <= 3) userIdBySeat.set(row.slot, row.userId);
+  }
+  // Correspondance couleur moteur → utilisateur (règles africaines à 2 joueurs : 2 couleurs par joueur).
+  const userIdByColor = new Map<number, string>();
+  for (const player of state.players) {
+    const slot = seatSlotOf(state, player.color);
+    const userId = userIdBySeat.get(slot) ?? userIdBySeat.get(player.color);
+    if (userId) userIdByColor.set(player.color, userId);
   }
 
   const ranking = [...state.rankOrder];
@@ -239,29 +247,46 @@ export async function awardGameRewards(tx: Tx, params: GameRewardParams): Promis
     }
   }
 
-  const summaries: Record<string, RewardSummary> = {};
-
+  // Ordre de classement par utilisateur (équipes : les deux couleurs comptent pour le même joueur).
+  const userOrder: string[] = [];
+  for (const color of ranking) {
+    const userId = userIdByColor.get(color);
+    if (userId && !userOrder.includes(userId)) userOrder.push(userId);
+  }
+  const groups = new Map<string, PlayerState[]>();
   for (const player of state.players) {
     const userId = userIdByColor.get(player.color);
     if (!userId) continue;
+    const list = groups.get(userId) ?? [];
+    list.push(player);
+    groups.set(userId, list);
+  }
+
+  const summaries: Record<string, RewardSummary> = {};
+
+  for (const [userId, members] of groups) {
+    const player = members[0]!;
+    const captures = members.reduce((sum, member) => sum + member.captures, 0);
+    const pawnsFinished = members.reduce((sum, member) => sum + member.pawnsFinished, 0);
+    const pawnsLost = members.reduce((sum, member) => sum + member.pawnsLost, 0);
 
     const stats = await ensureUserProgress(tx, userId);
     const previousXp = stats.xp;
     const previousLevel = levelFromXp(previousXp);
-    const placement = ranking.indexOf(player.color) + 1 || state.players.length;
+    const placement = userOrder.indexOf(userId) + 1 || groups.size;
 
     const xpBreakdown: Array<{ label: string; amount: number }> = [
       { label: 'Partie terminée', amount: 50 },
     ];
     if (placement === 1) xpBreakdown.push({ label: 'Victoire', amount: 150 });
     if (placement === 2) xpBreakdown.push({ label: '2e place', amount: 75 });
-    if (player.captures > 0) {
-      xpBreakdown.push({ label: `${player.captures} capture${player.captures > 1 ? 's' : ''}`, amount: player.captures * 10 });
+    if (captures > 0) {
+      xpBreakdown.push({ label: `${captures} capture${captures > 1 ? 's' : ''}`, amount: captures * 10 });
     }
-    if (player.pawnsFinished > 0) {
+    if (pawnsFinished > 0) {
       xpBreakdown.push({
-        label: `${player.pawnsFinished} pion${player.pawnsFinished > 1 ? 's' : ''} arrivé${player.pawnsFinished > 1 ? 's' : ''}`,
-        amount: player.pawnsFinished * 15,
+        label: `${pawnsFinished} pion${pawnsFinished > 1 ? 's' : ''} arrivé${pawnsFinished > 1 ? 's' : ''}`,
+        amount: pawnsFinished * 15,
       });
     }
     const xpEarned = xpBreakdown.reduce((sum, item) => sum + item.amount, 0);
@@ -291,15 +316,15 @@ export async function awardGameRewards(tx: Tx, params: GameRewardParams): Promis
     ];
     if (placement === 1) events.push({ kind: 'victory', ref: 'rank', amount: 150 });
     if (placement === 2) events.push({ kind: 'second', ref: 'rank', amount: 75 });
-    if (player.captures > 0) events.push({ kind: 'capture', ref: 'captures', amount: player.captures * 10 });
-    if (player.pawnsFinished > 0) events.push({ kind: 'pawn_home', ref: 'pawns', amount: player.pawnsFinished * 15 });
+    if (captures > 0) events.push({ kind: 'capture', ref: 'captures', amount: captures * 10 });
+    if (pawnsFinished > 0) events.push({ kind: 'pawn_home', ref: 'pawns', amount: pawnsFinished * 15 });
     await tx
       .insert(xpEvents)
       .values(events.map((event) => ({ userId, gameId, kind: event.kind, ref: event.ref, amount: event.amount })))
       .onConflictDoNothing();
 
     const isWinner = placement === 1;
-    const untouchable = isWinner && player.pawnsLost === 0;
+    const untouchable = isWinner && pawnsLost === 0;
 
     await tx
       .update(playerStats)
@@ -312,8 +337,8 @@ export async function awardGameRewards(tx: Tx, params: GameRewardParams): Promis
         wins: stats.wins + (isWinner ? 1 : 0),
         onlineWins: stats.onlineWins + (isWinner ? 1 : 0),
         secondPlaces: stats.secondPlaces + (placement === 2 ? 1 : 0),
-        captures: stats.captures + player.captures,
-        pawnsHome: stats.pawnsHome + player.pawnsFinished,
+        captures: stats.captures + captures,
+        pawnsHome: stats.pawnsHome + pawnsFinished,
         untouchableWins: stats.untouchableWins + (untouchable ? 1 : 0),
         updatedAt: finishedAt,
       })

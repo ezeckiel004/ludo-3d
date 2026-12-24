@@ -13,6 +13,7 @@ import {
   baseSlot,
   cellKey,
   FINISH_ANCHOR,
+  HOME_AREAS,
   stackOffset,
   worldForProgress,
 } from '@/game/board';
@@ -26,6 +27,8 @@ const BASE_Y = 0.13;
 const TRACK_Y = 0.045;
 const FINISH_Y = 0.055;
 const DICE_REST: [number, number, number] = [0, 0.61, 0];
+const DICE_REST_1: [number, number, number] = [0.44, 0.61, 0.32];
+const DICE_REST_2: [number, number, number] = [-0.44, 0.61, -0.32];
 const DICE_YAW = 0.32;
 
 type World2 = [number, number];
@@ -41,7 +44,7 @@ function finishWorld(color: Color, pawnId: number): World2 {
 function computeStaticPositions(state: GameState): Map<string, { x: number; y: number; z: number }> {
   const result = new Map<string, { x: number; y: number; z: number }>();
   for (const player of state.players) {
-    const groups = new Map<string, Array<{ pawnId: number; pos: number; order: number }>>();
+    const groups = new Map<string, Array<{ pawnId: number; pos: number; lane: Color | null; order: number }>>();
     for (const pawn of player.pawns) {
       if (pawn.pos === -1) {
         const [x, z] = baseSlot(player.color, pawn.id);
@@ -50,16 +53,17 @@ function computeStaticPositions(state: GameState): Map<string, { x: number; y: n
         const [x, z] = finishWorld(player.color, pawn.id);
         result.set(`${player.color}:${pawn.id}`, { x, y: FINISH_Y, z });
       } else {
-        const key = cellKey(player.color, pawn.pos);
+        const lane = pawn.lane ?? null;
+        const key = lane != null ? cellKey(lane, pawn.pos) : cellKey(player.color, pawn.pos);
         const list = groups.get(key) ?? [];
-        list.push({ pawnId: pawn.id, pos: pawn.pos, order: list.length });
+        list.push({ pawnId: pawn.id, pos: pawn.pos, lane, order: list.length });
         groups.set(key, list);
       }
     }
     for (const list of groups.values()) {
       const count = list.length;
       list.forEach((item, index) => {
-        const world = worldForProgress(player.color, item.pos);
+        const world = item.lane != null ? worldForProgress(item.lane, item.pos) : worldForProgress(player.color, item.pos);
         if (!world) return;
         const [ox, oz] = stackOffset(index, count);
         result.set(`${player.color}:${item.pawnId}`, { x: world[0] + ox, y: TRACK_Y, z: world[1] + oz });
@@ -130,7 +134,7 @@ function StaticPawn({ color, pawnId, skin, playable, reducedMotion, onSelect, on
   );
 }
 
-function movePoint(color: Color, pos: number, pawnId: number): [number, number, number] {
+function movePoint(color: Color, pos: number, pawnId: number, lane?: Color | null): [number, number, number] {
   if (pos === -1) {
     const [x, z] = baseSlot(color, pawnId);
     return [x, BASE_Y, z];
@@ -139,6 +143,11 @@ function movePoint(color: Color, pos: number, pawnId: number): [number, number, 
     const [x, z] = finishWorld(color, pawnId);
     return [x, FINISH_Y, z];
   }
+  // Cases 51..55 : couloir adverse quand `lane` est fourni.
+  if (pos >= 51 && pos <= 55 && lane != null) {
+    const world = worldForProgress(lane, pos);
+    return world ? [world[0], TRACK_Y, world[1]] : [0, TRACK_Y, 0];
+  }
   const world = worldForProgress(color, pos);
   return world ? [world[0], TRACK_Y, world[1]] : [0, TRACK_Y, 0];
 }
@@ -146,7 +155,7 @@ function movePoint(color: Color, pos: number, pawnId: number): [number, number, 
 function MovingPawn({ anim, skin, reducedMotion }: { anim: MoveAnim; skin: PionSkin; reducedMotion: boolean }) {
   const ref = useRef<THREE.Group>(null);
   const points = useMemo(
-    () => anim.path.map((pos) => movePoint(anim.color, pos, anim.pawnId)),
+    () => anim.path.map((pos) => movePoint(anim.color, pos, anim.pawnId, anim.lane ?? null)),
     [anim],
   );
 
@@ -261,6 +270,56 @@ function CapturedPawn({
   );
 }
 
+/** Flèche flottante au-dessus d'un pion qui peut reculer pour capturer (règle africaine 8). */
+function BackArrow({ position, color, reducedMotion }: { position: [number, number, number]; color: Color; reducedMotion: boolean }) {
+  const ref = useRef<THREE.Group>(null);
+  useFrame(({ clock }) => {
+    const group = ref.current;
+    if (!group) return;
+    const t = clock.elapsedTime;
+    group.position.y = position[1] + (reducedMotion ? 0 : Math.sin(t * 4) * 0.07);
+    group.rotation.y = reducedMotion ? 0 : Math.sin(t * 2) * 0.25;
+  });
+  return (
+    <group ref={ref} position={position}>
+      <mesh position={[0, 0.3, 0]}>
+        <cylinderGeometry args={[0.055, 0.055, 0.28, 12]} />
+        <meshBasicMaterial color="#F5C451" toneMapped={false} />
+      </mesh>
+      <mesh position={[0, 0.05, 0]} rotation={[0, 0, Math.PI]}>
+        <coneGeometry args={[0.16, 0.28, 20]} />
+        <meshBasicMaterial color={COLOR_HEX[color]} toneMapped={false} />
+      </mesh>
+    </group>
+  );
+}
+
+/** Cadenas flottant au-dessus d'un pion bloqué dans un couloir adverse (règle africaine 9). */
+function LockMarker({ position, reducedMotion }: { position: [number, number, number]; reducedMotion: boolean }) {
+  const ref = useRef<THREE.Group>(null);
+  useFrame(({ clock }) => {
+    const group = ref.current;
+    if (!group) return;
+    group.position.y = position[1] + (reducedMotion ? 0 : Math.sin(clock.elapsedTime * 3.4) * 0.06);
+  });
+  return (
+    <group ref={ref} position={position}>
+      <mesh position={[0, 0.14, 0]} castShadow>
+        <boxGeometry args={[0.36, 0.3, 0.16]} />
+        <meshStandardMaterial color="#F5C451" metalness={0.85} roughness={0.25} emissive="#5c3f00" emissiveIntensity={0.45} />
+      </mesh>
+      <mesh position={[0, 0.31, 0]}>
+        <torusGeometry args={[0.13, 0.045, 10, 24, Math.PI]} />
+        <meshStandardMaterial color="#F5C451" metalness={0.85} roughness={0.25} emissive="#5c3f00" emissiveIntensity={0.45} />
+      </mesh>
+      <mesh position={[0, 0.14, 0.085]} rotation={[Math.PI / 2, 0, 0]}>
+        <cylinderGeometry args={[0.045, 0.045, 0.02, 12]} />
+        <meshBasicMaterial color="#1c1228" toneMapped={false} />
+      </mesh>
+    </group>
+  );
+}
+
 function PawnLayer({
   state,
   anim,
@@ -274,29 +333,41 @@ function PawnLayer({
   pionSkin: PionSkin;
   interactiveColor: Color | null;
   reducedMotion: boolean;
-  onSelectPawn?: (pawnId: number) => void;
+  onSelectPawn?: (pawnId: number, moveId?: string) => void;
 }) {
   const [previewPawn, setPreviewPawn] = useState<number | null>(null);
   const staticPositions = useMemo(() => computeStaticPositions(state), [state]);
   const current = state.phase === 'move' ? currentPlayer(state).color : null;
   const legalMoves = useMemo<LegalMove[]>(
-    () => (state.phase === 'move' || state.phase === 'roll' ? getLegalMoves(state) : []),
+    () => (state.phase === 'move' ? getLegalMoves(state) : []),
     [state],
   );
   const canInteract = interactiveColor !== null && current === interactiveColor && !anim;
   const playableIds = new Set(canInteract ? legalMoves.map((m) => m.pawnId) : []);
+  const backwardIds = new Set(canInteract ? legalMoves.filter((m) => m.backward).map((m) => m.pawnId) : []);
+  const firstMoveByPawn = new Map<number, string>();
+  if (canInteract) {
+    for (const move of legalMoves) {
+      if (!firstMoveByPawn.has(move.pawnId)) firstMoveByPawn.set(move.pawnId, move.id);
+    }
+  }
   const moveAnim = anim?.kind === 'move' ? anim : null;
 
   useEffect(() => {
     setPreviewPawn(null);
   }, [anim?.nonce, current, state.phase, state.turnNumber]);
 
-  const previewMove = canInteract && previewPawn !== null ? legalMoves.find((m) => m.pawnId === previewPawn) : undefined;
+  const previewMove =
+    canInteract && previewPawn !== null
+      ? legalMoves.find((m) => m.pawnId === previewPawn && m.laneTarget == null && !m.backward)
+      : undefined;
   const previewWorld = previewMove
     ? previewMove.to === 56
       ? finishWorld(previewMove.color, previewMove.pawnId)
       : worldForProgress(previewMove.color, previewMove.to)
     : null;
+
+  const selectPawn = (pawnId: number) => onSelectPawn?.(pawnId, firstMoveByPawn.get(pawnId));
 
   return (
     <group>
@@ -325,17 +396,22 @@ function PawnLayer({
           }
           const playable = playableIds.has(pawn.id);
           return (
-            <StaticPawn
-              key={key}
-              color={player.color}
-              pawnId={pawn.id}
-              skin={pionSkin}
-              playable={playable}
-              reducedMotion={reducedMotion}
-              onSelect={onSelectPawn}
-              onPreview={setPreviewPawn}
-              position={[pos.x, pos.y, pos.z]}
-            />
+            <group key={key}>
+              <StaticPawn
+                color={player.color}
+                pawnId={pawn.id}
+                skin={pionSkin}
+                playable={playable}
+                reducedMotion={reducedMotion}
+                onSelect={selectPawn}
+                onPreview={setPreviewPawn}
+                position={[pos.x, pos.y, pos.z]}
+              />
+              {playable && backwardIds.has(pawn.id) && (
+                <BackArrow position={[pos.x, pos.y + 1.35, pos.z]} color={player.color} reducedMotion={reducedMotion} />
+              )}
+              {pawn.lane != null && <LockMarker position={[pos.x, pos.y + 1.3, pos.z]} reducedMotion={reducedMotion} />}
+            </group>
           );
         }),
       )}
@@ -395,22 +471,29 @@ function Dice3D({
   face,
   anim,
   reducedMotion,
+  which = 1,
+  rest = DICE_REST,
+  dieScale = 0.86,
 }: {
   skin: DiceSkin;
   face: number;
   anim: RollAnim | null;
   reducedMotion: boolean;
+  which?: 1 | 2;
+  rest?: [number, number, number];
+  dieScale?: number;
 }) {
   const ref = useRef<THREE.Group>(null);
+  const animFace = anim ? (which === 2 ? (anim.face2 ?? anim.face) : anim.face) : face;
   const baseQuat = useMemo(() => faceQuaternion(face, DICE_YAW), [face]);
-  const targetQuat = useMemo(() => (anim ? faceQuaternion(anim.face, DICE_YAW) : baseQuat), [anim, baseQuat]);
+  const targetQuat = useMemo(() => faceQuaternion(animFace, DICE_YAW), [animFace]);
 
   useEffect(() => {
     if (!anim && ref.current) {
-      ref.current.position.set(...DICE_REST);
+      ref.current.position.set(rest[0], rest[1], rest[2]);
       ref.current.quaternion.copy(baseQuat);
     }
-  }, [anim, baseQuat]);
+  }, [anim, baseQuat, rest]);
 
   useFrame(() => {
     const group = ref.current;
@@ -418,20 +501,20 @@ function Dice3D({
     if (!anim) return;
     const elapsed = performance.now() - anim.start;
     if (elapsed <= 0) {
-      group.position.set(1.2, DICE_REST[1] + 2.3, 1.4);
+      group.position.set(1.2 * which, rest[1] + 2.3, 1.4 * which);
       group.quaternion.setFromEuler(new THREE.Euler(0.4, 0.8, 0.3));
       return;
     }
     const t = Math.max(0, Math.min(1, elapsed / anim.duration));
     const easeOut = 1 - Math.pow(1 - t, 3);
-    const dir = anim.nonce % 2 === 0 ? 1 : -1;
+    const dir = (anim.nonce % 2 === 0 ? 1 : -1) * (which === 2 ? -1 : 1);
     const startX = 1.5 * dir;
     const startZ = 1.35 * dir;
     const bounce = reducedMotion ? 0 : Math.pow(1 - t, 1.25) * Math.abs(Math.sin(t * Math.PI * 3.2)) * 1.7;
     group.position.set(
-      startX + (DICE_REST[0] - startX) * easeOut,
-      DICE_REST[1] + Math.max(0, (1 - easeOut) * 1.8) + bounce,
-      startZ + (DICE_REST[2] - startZ) * easeOut,
+      startX + (rest[0] - startX) * easeOut,
+      rest[1] + Math.max(0, (1 - easeOut) * 1.8) + bounce,
+      startZ + (rest[2] - startZ) * easeOut,
     );
     if (reducedMotion) {
       group.quaternion.copy(targetQuat);
@@ -450,8 +533,8 @@ function Dice3D({
   });
 
   return (
-    <group ref={ref} position={DICE_REST}>
-      <group scale={0.86}>
+    <group ref={ref} position={rest}>
+      <group scale={dieScale}>
         <DiceModel skin={skin} />
       </group>
     </group>
@@ -675,7 +758,23 @@ function ShakeGroup({ anim, reducedMotion, children }: { anim: SceneAnim; reduce
 /*  Caméra, éclairage et scène                                                 */
 /* -------------------------------------------------------------------------- */
 
-function CameraRig({ topView, activeColor, reducedMotion }: { topView: boolean; activeColor: Color | null; reducedMotion: boolean }) {
+/**
+ * Caméra orientée vers le joueur : la base de sa couleur (ou sa couleur principale) est en bas de l'écran.
+ * Le plateau est vu de biais par-dessus (ou de dessus), tourné autour de son centre.
+ */
+function CameraRig({
+  topView,
+  viewColor,
+  focus,
+  recenterNonce,
+  reducedMotion,
+}: {
+  topView: boolean;
+  viewColor: Color | null;
+  focus: [number, number] | null;
+  recenterNonce: number;
+  reducedMotion: boolean;
+}) {
   const { camera, size } = useThree();
   const controlsRef = useRef<ComponentRef<typeof OrbitControls>>(null);
   const transitionRef = useRef<{
@@ -692,21 +791,42 @@ function CameraRig({ topView, activeColor, reducedMotion }: { topView: boolean; 
     const aspect = size.width / Math.max(1, size.height);
     const portrait = aspect < 0.82;
     const fov = portrait ? 42 : 35;
-    const radius = portrait ? 9.25 : 9.4;
+    // Rayon couvrant tout le plateau tourné vers le joueur (diagonale ≈ 9,9 + marge).
+    const radius = portrait ? 10.2 : 10.05;
     const halfFov = THREE.MathUtils.degToRad(fov / 2);
-    const dist = radius / (Math.tan(halfFov) * Math.min(1, aspect));
-    const focus: Record<Color, [number, number]> = {
-      0: [0, 0.75],
-      1: [-0.75, 0],
-      2: [0, -0.75],
-      3: [0.75, 0],
-    };
-    const f = topView || activeColor === null ? [0, 0.1] : [focus[activeColor][0] * 0.55, 0.1 + focus[activeColor][1] * 0.55];
-    const position = topView
-      ? new THREE.Vector3(0, dist * 1.08, 0.02)
-      : new THREE.Vector3(0, dist * 0.78, dist * 0.64 + 0.25);
-    return { fov, position, target: new THREE.Vector3(f[0], 0, f[1]) };
-  }, [size.width, size.height, topView, activeColor]);
+    const dist = Math.max(radius / Math.tan(halfFov), radius / (Math.tan(halfFov) * Math.max(0.35, aspect)));
+    let dirX = 0;
+    let dirZ = 1;
+    if (viewColor !== null) {
+      const area = HOME_AREAS[viewColor];
+      const cx = (area.minX + area.maxX) / 2;
+      const cz = (area.minZ + area.maxZ) / 2;
+      const len = Math.hypot(cx, cz) || 1;
+      dirX = cx / len;
+      dirZ = cz / len;
+    }
+    // Point visé légèrement décalé pour dégager le HUD en haut de l'écran.
+    const hudShift = portrait ? 0.6 : 0.3;
+    const target = new THREE.Vector3(-dirX * hudShift, 0, -dirZ * hudShift);
+    let position: THREE.Vector3;
+    if (topView) {
+      position = new THREE.Vector3(dirX * dist * 0.3, dist * 1.06, dirZ * dist * 0.3);
+    } else {
+      const zoom = focus ? 0.93 : 1;
+      const horizontal = dist * 0.64 * zoom + 0.25;
+      position = new THREE.Vector3(dirX * horizontal, dist * 0.78 * zoom, dirZ * horizontal);
+    }
+    if (focus && !topView) {
+      // Pendant une capture ou une arrivée, la caméra suit légèrement l'action.
+      const dx = focus[0] - target.x;
+      const dz = focus[1] - target.z;
+      target.x += dx * 0.26;
+      target.z += dz * 0.26;
+      position.x += dx * 0.22;
+      position.z += dz * 0.22;
+    }
+    return { fov, position, target };
+  }, [size.width, size.height, topView, viewColor, focus]);
 
   useEffect(() => {
     const controls = controlsRef.current;
@@ -729,10 +849,12 @@ function CameraRig({ topView, activeColor, reducedMotion }: { topView: boolean; 
         fromTarget: controls.target.clone(),
         toTarget: preset.target.clone(),
         start: performance.now(),
-        duration: 900,
+        duration: focus ? 520 : 900,
       };
     }
-  }, [preset, camera, reducedMotion]);
+    // recenterNonce force le retour à la vue du joueur même si le preset n'a pas changé.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [preset, camera, reducedMotion, recenterNonce]);
 
   useFrame(() => {
     const controls = controlsRef.current;
@@ -783,6 +905,8 @@ function SceneContents({
   state,
   anim,
   topView,
+  viewColor,
+  recenterNonce,
   quality,
   pionSkin,
   diceSkin,
@@ -792,11 +916,26 @@ function SceneContents({
   onSelectPawn,
   onFps,
 }: LudoSceneProps) {
-  const activeColor = state.phase === 'finished' ? null : currentPlayer(state).color;
+  const african = state.rules?.mode === 'african';
   const theme = BOARD_THEMES[boardSkin];
-  const settledFace = anim?.kind === 'roll' ? anim.face : anim?.kind === 'move' && anim.dice ? anim.dice : state.lastRoll ?? 1;
 
   const moveAnim = anim?.kind === 'move' ? anim : null;
+  // Visage des dés au repos : le lancer en cours, le déplacement, sinon la dernière paire.
+  const rollFaces: [number, number] | null =
+    anim?.kind === 'roll'
+      ? [anim.face, anim.face2 ?? anim.face]
+      : anim?.kind === 'move' && anim.dice != null
+        ? [anim.dice, anim.dice2 ?? anim.dice]
+        : null;
+  const pair = state.lastPair ?? null;
+  const die1 = rollFaces ? rollFaces[0] : african ? (pair?.[0] ?? 1) : (state.lastRoll ?? 1);
+  const die2 = rollFaces ? rollFaces[1] : african ? (pair?.[1] ?? 1) : 1;
+
+  const focusPoint = useMemo<[number, number] | null>(() => {
+    if (!moveAnim) return null;
+    const landing = movePoint(moveAnim.color, moveAnim.to, moveAnim.pawnId, moveAnim.lane ?? null);
+    return [landing[0], landing[2]];
+  }, [moveAnim]);
   const burstPoints = useMemo(() => {
     if (!moveAnim) return [];
     const landing = movePoint(moveAnim.color, moveAnim.to, moveAnim.pawnId);
@@ -842,7 +981,7 @@ function SceneContents({
   return (
     <>
       <color attach="background" args={['#10122e']} />
-      <fog attach="fog" args={['#10122e', 34, 72]} />
+      <fog attach="fog" args={['#10122e', 95, 160]} />
 
       <hemisphereLight args={['#ffe8cc', '#22143a', 0.85]} />
       <ambientLight intensity={0.28} color="#ffe6c8" />
@@ -874,11 +1013,11 @@ function SceneContents({
         </group>
       </Environment>
 
-      <CameraRig topView={topView} activeColor={activeColor} reducedMotion={reducedMotion} />
+      <CameraRig topView={topView} viewColor={viewColor ?? null} focus={focusPoint} recenterNonce={recenterNonce ?? 0} reducedMotion={reducedMotion} />
       <FpsProbe onSample={onFps} />
 
       <ShakeGroup anim={anim} reducedMotion={reducedMotion}>
-        <BoardModel skin={boardSkin} />
+        <BoardModel skin={boardSkin} showSafe={!african} />
 
         {/* Anneau doré autour du dé, au centre du plateau */}
         <mesh position={[0, 0.095, 0]} rotation={[Math.PI / 2, 0, 0]}>
@@ -895,7 +1034,26 @@ function SceneContents({
           onSelectPawn={onSelectPawn}
         />
 
-        <Dice3D skin={diceSkin} face={settledFace} anim={anim?.kind === 'roll' ? anim : null} reducedMotion={reducedMotion} />
+        <Dice3D
+          skin={diceSkin}
+          face={die1}
+          anim={anim?.kind === 'roll' ? anim : null}
+          reducedMotion={reducedMotion}
+          which={1}
+          rest={african ? DICE_REST_1 : DICE_REST}
+          dieScale={african ? 0.72 : 0.86}
+        />
+        {african && (
+          <Dice3D
+            skin={diceSkin}
+            face={die2}
+            anim={anim?.kind === 'roll' ? anim : null}
+            reducedMotion={reducedMotion}
+            which={2}
+            rest={DICE_REST_2}
+            dieScale={0.72}
+          />
+        )}
 
         {burstPoints.map((burst, index) => (
           <ParticleBurst
@@ -927,13 +1085,16 @@ export interface LudoSceneProps {
   state: GameState;
   anim: SceneAnim;
   topView: boolean;
+  /** Couleur du joueur : sa base est placée en bas de l'écran. null = vue neutre. */
+  viewColor?: Color | null;
+  recenterNonce?: number;
   quality: QualityProfile;
   pionSkin: PionSkin;
   diceSkin: DiceSkin;
   boardSkin: BoardSkin;
   interactiveColor: Color | null;
   reducedMotion: boolean;
-  onSelectPawn?: (pawnId: number) => void;
+  onSelectPawn?: (pawnId: number, moveId?: string) => void;
   onFps?: (fps: number) => void;
 }
 
