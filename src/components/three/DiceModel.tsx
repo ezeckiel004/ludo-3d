@@ -19,8 +19,8 @@ interface DiceTheme {
 
 export const DICE_THEMES: Record<DiceSkin, DiceTheme> = {
   ivoire: {
-    color: '#FFF6E5',
-    pip: '#131936',
+    color: '#FFFFFF',
+    pip: '#0d1230',
     roughness: 0.2,
     metalness: 0.02,
     clearcoat: 1,
@@ -160,7 +160,7 @@ export function DiceModel({ skin, size = 1 }: DiceModelProps) {
   const pipMaterial = useMemo(
     () => ({
       color: theme.pip,
-      roughness: 0.25,
+      roughness: 0.32,
       metalness: theme.metalness > 0.5 ? 0.4 : 0.05,
       emissive: theme.emissiveIntensity > 0.3 ? theme.pip : '#000000',
       emissiveIntensity: theme.emissiveIntensity > 0.3 ? 0.25 : 0,
@@ -185,8 +185,8 @@ export function DiceModel({ skin, size = 1 }: DiceModelProps) {
       {FACES.map((face) => (
         <group key={face.value} position={face.position} rotation={face.rotation}>
           {PIP_LAYOUTS[face.value]!.map(([px, py], index) => (
-            <mesh key={index} position={[px * 0.24, py * 0.24, 0.008]}>
-              <circleGeometry args={[0.078, 20]} />
+            <mesh key={index} position={[px * 0.235, py * 0.235, 0.008]}>
+              <circleGeometry args={[0.092, 24]} />
               <meshStandardMaterial {...pipMaterial} />
             </mesh>
           ))}

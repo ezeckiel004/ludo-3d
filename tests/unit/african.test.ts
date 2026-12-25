@@ -352,6 +352,42 @@ describe('capture rapide par derrière depuis la sortie', () => {
     expect(state.players[1]!.pawns[0]!.pos).toBe(-1);
   });
 
+  it('un pion déjà posé sur sa case de départ peut aussi faire la capture rapide', () => {
+    // Rouge : pion 0 sur la case de départ (pos 0), un autre pion en jeu (pos 10).
+    // Vert : pion 0 en case 48, soit 4 cases derrière le départ rouge.
+    let state = place(game([0, 1]), 0, [0, 10, 56, 56]);
+    state = place(state, 1, [35, -1, -1, -1]);
+    state = roll(state, 6, 4);
+    const quick = findMove(state, 0, (m) => m.quickCapture === true && m.diceMask === 2)!;
+    expect(quick).toBeTruthy();
+    expect(quick.from).toBe(0);
+    expect(quick.to).toBe(FINISH_POSITION);
+    expect(quick.captures).toEqual([{ color: 1, pawnId: 0 }]);
+    // Avancer reste possible : la capture est facultative.
+    expect(findMove(state, 0, (m) => !m.backward && m.to === 4)).toBeTruthy();
+    state = applyMove(state, 0, 0, quick.id).state;
+    expect(state.players[0]!.pawns[0]!.pos).toBe(FINISH_POSITION);
+    expect(state.players[1]!.pawns[0]!.pos).toBe(-1);
+    // Le 6 restant se joue avec l'autre pion (10 -> 16).
+    expect(state.diceValues).toEqual([6]);
+    state = applyMove(
+      state,
+      0,
+      1,
+      findMove(state, 1, (m) => m.diceMask === 1 && m.to === 16)!.id,
+    ).state;
+    expect(state.players[0]!.pawns[1]!.pos).toBe(16);
+    expect(state.turn).toBe(1);
+  });
+
+  it('la somme des deux dés ne sert jamais à la capture rapide', () => {
+    // Vert en case 47, soit 5 cases derrière le départ rouge ; dés 2 + 3 (somme 5).
+    let state = place(game([0, 1]), 0, [0, -1, 56, 56]);
+    state = place(state, 1, [34, -1, -1, -1]); // (13 + 34) % 52 = 47
+    state = roll(state, 2, 3);
+    expect(getLegalMoves(state).some((m) => m.quickCapture)).toBe(false);
+  });
+
   it('aucune capture rapide si aucun adversaire n’est exactement derrière le départ', () => {
     let state = place(game([0, 1]), 0, [-1, -1, 56, 56]);
     state = place(state, 1, [35, -1, -1, -1]); // case 48 : 4 cases derrière, pas 2

@@ -472,15 +472,11 @@ function africanMovesForPawn(state: GameState, player: PlayerState, pawn: PawnSt
       });
     }
 
-    // 3c) Capture rapide par derrière : un pion qui vient de sortir avec un 6
-    //     peut reculer de la valeur de l'autre dé, même derrière sa case de départ.
-    //     Le pion adverse retourne à sa base et le pion qui a capturé va à l'arrivée.
-    if (
-      state.exitedPawn === pawn.id &&
-      pawn.pos === 0 &&
-      opt.values.length === 1 &&
-      (state.diceValues?.length ?? 0) === 1
-    ) {
+    // 3c) Capture rapide par derrière : un pion posé sur sa case de départ (sorti
+    //     avec un 6, dans ce lancer ou avant) peut reculer de la valeur d'un dé,
+    //     même derrière sa case de départ. Le pion adverse retourne à sa base et
+    //     le pion qui a capturé va directement à l'arrivée.
+    if (pawn.pos === 0 && opt.values.length === 1) {
       const cell = trackCellBehindStart(color, steps);
       const captures = africanTrackCapturesAtCell(state, player, cell);
       if (captures.length > 0) {

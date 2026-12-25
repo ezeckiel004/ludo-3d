@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import dynamic from 'next/dynamic';
 import {
   ArrowLeft,
@@ -203,6 +203,29 @@ export function GameView({
   const [emojiOpen, setEmojiOpen] = useState(false);
   const [ready, setReady] = useState(false);
   const [now, setNow] = useState(() => Date.now());
+  const headerRef = useRef<HTMLElement>(null);
+  const footerRef = useRef<HTMLElement>(null);
+  const [hudInsets, setHudInsets] = useState({ top: 0, bottom: 0 });
+
+  // Mesure le HUD pour que le plateau se cale toujours entre le haut et le bas, sans jamais être couvert.
+  useLayoutEffect(() => {
+    const header = headerRef.current;
+    const footerEl = footerRef.current;
+    const measure = () => {
+      const top = header ? header.getBoundingClientRect().height : 0;
+      const bottom = footerEl ? footerEl.getBoundingClientRect().height : 0;
+      setHudInsets((prev) => (Math.abs(prev.top - top) < 0.5 && Math.abs(prev.bottom - bottom) < 0.5 ? prev : { top, bottom }));
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    if (header) observer.observe(header);
+    if (footerEl) observer.observe(footerEl);
+    window.addEventListener('resize', measure);
+    return () => {
+      observer.disconnect();
+      window.removeEventListener('resize', measure);
+    };
+  }, [ready, state.phase]);
 
   useEffect(() => {
     const timer = setTimeout(() => setReady(true), reducedMotion ? 150 : 650);
@@ -293,7 +316,7 @@ export function GameView({
   const remainingMs = turnDeadline ? Math.max(0, Math.min(turnTotalMs, turnDeadline - (now + serverOffsetMs))) : null;
   const timerPct = remainingMs !== null ? (remainingMs / turnTotalMs) * 100 : 0;
   const playerCount = state.players.length;
-  const gridCols = playerCount === 4 ? 2 : playerCount;
+  const gridCols = playerCount;
 
   const toggleSound = () => {
     setSound(!soundOn);
@@ -317,6 +340,7 @@ export function GameView({
           reducedMotion={reducedMotion}
           onSelectPawn={handlePawnSelect}
           onFps={handleFps}
+          hudInsets={hudInsets}
         />
       </div>
 
@@ -344,7 +368,7 @@ export function GameView({
       </div>
 
       {/* HUD supérieur */}
-      <header className="hud-top">
+      <header ref={headerRef} className="hud-top">
         <div className="mx-auto w-full max-w-5xl">
           <div className="flex items-center justify-between gap-2">
             <button type="button" className="icon-btn shrink-0" onClick={onLeave} aria-label="Quitter la partie" title="Quitter la partie">
@@ -558,14 +582,15 @@ export function GameView({
 
       {/* Dock inférieur */}
       {state.phase !== 'finished' && (
-        <footer className="hud-dock">
-          <div className="mx-auto flex w-full max-w-xl flex-col items-center gap-2.5">
+        <footer ref={footerRef} className="hud-dock">
+          <div className="mx-auto flex w-full max-w-2xl flex-col items-center gap-1.5">
             {african && state.phase === 'move' && legalMoves.length > 0 && onSelectPawn && (
               <div className="w-full">
                 <p className="mb-1 text-center text-[0.62rem] font-bold uppercase tracking-[0.16em] text-gold/80">
-                  Coups possibles · flèche = recul, cadenas = pion bloqué
+                  <span className="sm:hidden">Coups possibles</span>
+                  <span className="hidden sm:inline">Coups possibles · flèche = recul, cadenas = pion bloqué</span>
                 </p>
-                <div className="flex max-h-24 flex-wrap justify-center gap-1.5 overflow-y-auto">
+                <div className="no-scrollbar flex flex-nowrap gap-1.5 overflow-x-auto pb-0.5 sm:flex-wrap sm:justify-center sm:overflow-visible">
                   {legalMoves.map((move) => {
                     const { action, hint } = moveLabel(move, state.diceValues ?? []);
                     const dimmed = selectedPawn !== null && selectedPawn !== move.pawnId;
@@ -577,7 +602,7 @@ export function GameView({
                           onSelectPawn(move.pawnId, move.id);
                           setSelectedPawn(null);
                         }}
-                        className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1.5 text-[0.68rem] font-bold transition active:scale-95 ${
+                        className={`inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border px-2.5 py-1.5 text-[0.68rem] font-bold transition active:scale-95 ${
                           dimmed ? 'border-white/10 bg-white/[0.03] text-ivory/40' : 'border-gold/55 bg-gold/15 text-ivory shadow-[0_4px_14px_rgba(245,196,81,0.18)]'
                         }`}
                       >
@@ -606,8 +631,7 @@ export function GameView({
               </div>
             )}
             <div className="flex w-full items-center justify-center gap-2">
-              {!onEmoji && <span className="hidden w-11 sm:block" aria-hidden />}
-              <div className="glass min-w-0 flex-1 rounded-2xl px-3.5 py-2 text-center text-xs leading-snug text-ivory/85 sm:max-w-md sm:text-sm">
+              <div className="glass min-w-0 flex-1 rounded-2xl px-3 py-2 text-center text-xs leading-snug text-ivory/85 sm:max-w-xl sm:text-sm">
                 {statusText}
               </div>
               {onEmoji && (
@@ -641,18 +665,17 @@ export function GameView({
                   )}
                 </div>
               )}
+              {botControlled && onResume ? (
+                <button type="button" className="btn btn-gold shrink-0" onClick={onResume}>
+                  <Bot className="h-4 w-4" /> Reprendre ma place
+                </button>
+              ) : canRoll ? (
+                <button type="button" className="dice-button" data-pulse="true" onClick={onRoll} disabled={busy}>
+                  {busy ? <Loader2 className="h-5 w-5 animate-spin" /> : <Dices className="h-5 w-5" />}
+                  {african ? 'Lancer les dés' : 'Lancer le dé'}
+                </button>
+              ) : null}
             </div>
-
-            {botControlled && onResume ? (
-              <button type="button" className="btn btn-gold btn-lg w-full max-w-xs" onClick={onResume}>
-                <Bot className="h-5 w-5" /> Reprendre ma place
-              </button>
-            ) : canRoll ? (
-              <button type="button" className="dice-button" data-pulse="true" onClick={onRoll} disabled={busy}>
-                {busy ? <Loader2 className="h-5 w-5 animate-spin" /> : <Dices className="h-5 w-5" />}
-                {african ? 'Lancer les dés' : 'Lancer le dé'}
-              </button>
-            ) : null}
           </div>
         </footer>
       )}

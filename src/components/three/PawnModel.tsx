@@ -38,9 +38,10 @@ export function pawnMaterial(skin: PionSkin, color: Color): PawnMaterial {
     metalness: 0.05,
     clearcoat: 1,
     clearcoatRoughness: 0.1,
-    envMapIntensity: 1.35,
-    emissive: '#000000',
-    emissiveIntensity: 0,
+    envMapIntensity: 1.55,
+    // Légère auto-illumination de la couleur : le pion reste vif même dans l'ombre.
+    emissive: base,
+    emissiveIntensity: 0.16,
     iridescence: 0,
     sheen: 0.35,
     sheenColor: mixHex(base, LIGHT, 0.55),

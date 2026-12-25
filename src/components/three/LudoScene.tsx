@@ -1,19 +1,19 @@
 'use client';
 
-import { ComponentRef, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { ComponentRef, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Canvas, useFrame, useThree } from '@react-three/fiber';
 import { Environment, Lightformer, OrbitControls, RoundedBox } from '@react-three/drei';
 import { Bloom, EffectComposer } from '@react-three/postprocessing';
 import * as THREE from 'three';
 import { BoardModel, BOARD_THEMES } from '@/components/three/BoardModel';
 import { DiceModel, faceQuaternion } from '@/components/three/DiceModel';
+import { LagoonBackdrop } from '@/components/three/LagoonBackdrop';
 import { PawnModel } from '@/components/three/PawnModel';
 import type { MoveAnim, RollAnim, SceneAnim } from '@/components/game/anim-types';
 import {
   baseSlot,
   cellKey,
   FINISH_ANCHOR,
-  HOME_AREAS,
   stackOffset,
   worldForProgress,
   worldForTrackOffset,
@@ -24,13 +24,17 @@ import type { GameState, LegalMove } from '@/game/types';
 import type { BoardSkin, DiceSkin, PionSkin } from '@/lib/catalog';
 import type { QualityProfile } from '@/lib/quality';
 
-const BASE_Y = 0.13;
-const TRACK_Y = 0.045;
-const FINISH_Y = 0.055;
-const DICE_REST: [number, number, number] = [0, 0.61, 0];
-const DICE_REST_1: [number, number, number] = [0.44, 0.61, 0.32];
-const DICE_REST_2: [number, number, number] = [-0.44, 0.61, -0.32];
+const BASE_Y = 0.14;
+const TRACK_Y = 0.085;
+const FINISH_Y = 0.062;
+/** Pions agrandis pour rester bien lisibles sur le grand plateau. */
+const PAWN_SCALE = 1.24;
+const DICE_REST: [number, number, number] = [0, 0.58, 0];
+const DICE_REST_1: [number, number, number] = [0.42, 0.52, 0.2];
+const DICE_REST_2: [number, number, number] = [-0.42, 0.52, -0.2];
 const DICE_YAW = 0.32;
+/** Demi-largeur du plateau (cadre compris), pour le cadrage de la caméra. */
+const BOARD_HALF = 8.35;
 
 type World2 = [number, number];
 
@@ -130,7 +134,7 @@ function StaticPawn({ color, pawnId, skin, playable, reducedMotion, onSelect, on
         if (playable) document.body.style.cursor = 'auto';
       }}
     >
-      <PawnModel color={color} skin={skin} highlight={playable} />
+      <PawnModel color={color} skin={skin} highlight={playable} scale={PAWN_SCALE} />
     </group>
   );
 }
@@ -218,7 +222,7 @@ function MovingPawn({ anim, skin, reducedMotion }: { anim: MoveAnim; skin: PionS
 
   return (
     <group ref={ref}>
-      <PawnModel color={anim.color} skin={skin} />
+      <PawnModel color={anim.color} skin={skin} scale={PAWN_SCALE} />
     </group>
   );
 }
@@ -271,7 +275,7 @@ function CapturedPawn({
 
   return (
     <group ref={ref} position={[start.x, start.y, start.z]}>
-      <PawnModel color={color} skin={skin} />
+      <PawnModel color={color} skin={skin} scale={PAWN_SCALE} />
     </group>
   );
 }
@@ -771,24 +775,144 @@ function ShakeGroup({ anim, reducedMotion, children }: { anim: SceneAnim; reduce
 /*  Caméra, éclairage et scène                                                 */
 /* -------------------------------------------------------------------------- */
 
+/** Marges occupées par le HUD (en pixels), pour que le plateau ne soit jamais caché. */
+export interface HudInsets {
+  top: number;
+  bottom: number;
+}
+
+const FRAME_POINTS: Array<[number, number, number]> = (() => {
+  const pts: Array<[number, number, number]> = [];
+  for (const x of [-BOARD_HALF, BOARD_HALF]) {
+    for (const z of [-BOARD_HALF, BOARD_HALF]) {
+      for (const y of [0.16, -0.6]) pts.push([x, y, z]);
+    }
+  }
+  return pts;
+})();
+
+/** Projette les coins du plateau en pixels écran (0 = haut). */
+function projectBoard(camY: number, camZ: number, delta: number, tanHalf: number, aspect: number, W: number, H: number) {
+  const sinD = Math.sin(delta);
+  const cosD = Math.cos(delta);
+  let minX = Infinity;
+  let maxX = -Infinity;
+  let minY = Infinity;
+  let maxY = -Infinity;
+  for (const [x, y, z] of FRAME_POINTS) {
+    const vx = x;
+    const vy = y - camY;
+    const vz = z - camZ;
+    const depth = -(vy * sinD + vz * cosD);
+    const yv = vy * cosD - vz * sinD;
+    const ndcX = vx / depth / (aspect * tanHalf);
+    const ndcY = yv / depth / tanHalf;
+    const px = (ndcX * 0.5 + 0.5) * W;
+    const py = (1 - (ndcY * 0.5 + 0.5)) * H;
+    if (px < minX) minX = px;
+    if (px > maxX) maxX = px;
+    if (py < minY) minY = py;
+    if (py > maxY) maxY = py;
+  }
+  return { minX, maxX, minY, maxY };
+}
+
+interface CameraPreset {
+  position: THREE.Vector3;
+  target: THREE.Vector3;
+  fov: number;
+}
+
 /**
- * Caméra orientée vers le joueur : la base de sa couleur (ou sa couleur principale) est en bas de l'écran.
- * Le plateau est vu de biais par-dessus (ou de dessus), tourné autour de son centre.
+ * Cadrage : le plateau occupe la plus grande place possible entre le HUD haut et le HUD bas.
+ * En paysage il remplit la hauteur utile (environ 70 % de l'écran), avec le ciel et le paysage au-dessus.
+ * En portrait il occupe presque toute la largeur.
+ */
+function solveFraming(opts: {
+  W: number;
+  H: number;
+  topInset: number;
+  bottomInset: number;
+  topView: boolean;
+}): CameraPreset {
+  const { W, H, topInset, bottomInset, topView } = opts;
+  const aspect = W / Math.max(1, H);
+  const portrait = aspect < 0.85;
+  const fovDeg = topView ? 30 : portrait ? 70 : 66;
+  const fov = THREE.MathUtils.degToRad(fovDeg);
+  const tanHalf = Math.tan(fov / 2);
+  const gap = Math.max(5, Math.min(W, H) * 0.012);
+  const safeTop = topInset + gap;
+  const safeBottom = H - bottomInset - gap;
+  const sideMargin = portrait ? Math.max(4, W * 0.018) : Math.max(14, W * 0.03);
+  const maxW = Math.max(60, W - sideMargin * 2);
+
+  let delta: number;
+  let maxH: number;
+  let alignY: number;
+  if (topView) {
+    delta = THREE.MathUtils.degToRad(78);
+    maxH = Math.max(60, safeBottom - safeTop);
+    alignY = (safeTop + safeBottom) / 2;
+  } else {
+    // Ligne d'horizon : dans la bande de paysage au-dessus du plateau (paysage),
+    // juste sous le HUD (portrait, où le plateau est limité par la largeur).
+    const band = portrait ? H * 0.16 : Math.min(Math.max(H * 0.09, 40), 90);
+    const horizonPx = portrait ? safeTop + H * 0.035 : safeTop + band * 0.45;
+    const ndcH = Math.max(0.12, 1 - (2 * horizonPx) / H);
+    delta = Math.atan(ndcH * tanHalf);
+    maxH = portrait ? Math.max(60, (safeBottom - safeTop) * 0.55) : Math.max(40, safeBottom - (safeTop + band));
+    alignY = safeBottom;
+  }
+
+  const bboxFor = (camZ: number, r: number) => projectBoard(r * camZ, camZ, delta, tanHalf, aspect, W, H);
+
+  // Pour une distance donnée, règle la hauteur de caméra pour poser le plateau à la bonne place verticale.
+  const solveRatio = (camZ: number) => {
+    let lo = Math.tan(delta) * 0.1;
+    let hi = 9;
+    for (let i = 0; i < 44; i += 1) {
+      const mid = (lo + hi) / 2;
+      const b = bboxFor(camZ, mid);
+      const ref = topView ? (b.minY + b.maxY) / 2 : b.maxY;
+      if (ref < alignY) lo = mid;
+      else hi = mid;
+    }
+    return (lo + hi) / 2;
+  };
+
+  let loZ = 6;
+  let hiZ = 420;
+  for (let i = 0; i < 60; i += 1) {
+    const mid = (loZ + hiZ) / 2;
+    const r = solveRatio(mid);
+    const b = bboxFor(mid, r);
+    const fits = b.maxX - b.minX <= maxW && b.maxY - b.minY <= maxH;
+    if (fits) hiZ = mid;
+    else loZ = mid;
+  }
+  const camZ = hiZ;
+  const r = solveRatio(camZ);
+  const camY = r * camZ;
+  const position = new THREE.Vector3(0, camY, camZ);
+  const target = new THREE.Vector3(0, camY - 10 * Math.sin(delta), camZ - 10 * Math.cos(delta));
+  return { position, target, fov };
+}
+
+/**
+ * Caméra fixe par rapport au décor : ma base est toujours en bas (le plateau pivote d'un demi-tour
+ * pour les couleurs du fond), le ciel et la lagune restent au-dessus du plateau.
  */
 function CameraRig({
-  topView,
-  viewColor,
-  focus,
+  preset,
   recenterNonce,
   reducedMotion,
 }: {
-  topView: boolean;
-  viewColor: Color | null;
-  focus: [number, number] | null;
+  preset: CameraPreset;
   recenterNonce: number;
   reducedMotion: boolean;
 }) {
-  const { camera, size } = useThree();
+  const camera = useThree((s) => s.camera);
   const controlsRef = useRef<ComponentRef<typeof OrbitControls>>(null);
   const transitionRef = useRef<{
     fromPos: THREE.Vector3;
@@ -800,52 +924,12 @@ function CameraRig({
   } | null>(null);
   const firstRef = useRef(true);
 
-  const preset = useMemo(() => {
-    const aspect = size.width / Math.max(1, size.height);
-    const portrait = aspect < 0.82;
-    const fov = portrait ? 42 : 35;
-    // Rayon couvrant tout le plateau tourné vers le joueur (diagonale ≈ 9,9 + marge).
-    const radius = portrait ? 10.2 : 10.05;
-    const halfFov = THREE.MathUtils.degToRad(fov / 2);
-    const dist = Math.max(radius / Math.tan(halfFov), radius / (Math.tan(halfFov) * Math.max(0.35, aspect)));
-    let dirX = 0;
-    let dirZ = 1;
-    if (viewColor !== null) {
-      const area = HOME_AREAS[viewColor];
-      const cx = (area.minX + area.maxX) / 2;
-      const cz = (area.minZ + area.maxZ) / 2;
-      const len = Math.hypot(cx, cz) || 1;
-      dirX = cx / len;
-      dirZ = cz / len;
-    }
-    // Point visé légèrement décalé pour dégager le HUD en haut de l'écran.
-    const hudShift = portrait ? 0.6 : 0.3;
-    const target = new THREE.Vector3(-dirX * hudShift, 0, -dirZ * hudShift);
-    let position: THREE.Vector3;
-    if (topView) {
-      position = new THREE.Vector3(dirX * dist * 0.3, dist * 1.06, dirZ * dist * 0.3);
-    } else {
-      const zoom = focus ? 0.93 : 1;
-      const horizontal = dist * 0.64 * zoom + 0.25;
-      position = new THREE.Vector3(dirX * horizontal, dist * 0.78 * zoom, dirZ * horizontal);
-    }
-    if (focus && !topView) {
-      // Pendant une capture ou une arrivée, la caméra suit légèrement l'action.
-      const dx = focus[0] - target.x;
-      const dz = focus[1] - target.z;
-      target.x += dx * 0.26;
-      target.z += dz * 0.26;
-      position.x += dx * 0.22;
-      position.z += dz * 0.22;
-    }
-    return { fov, position, target };
-  }, [size.width, size.height, topView, viewColor, focus]);
-
   useEffect(() => {
     const controls = controlsRef.current;
     const persp = camera as THREE.PerspectiveCamera;
-    if (Math.abs(persp.fov - preset.fov) > 0.01) {
-      persp.fov = preset.fov;
+    const fovDeg = THREE.MathUtils.radToDeg(preset.fov);
+    if (Math.abs(persp.fov - fovDeg) > 0.01) {
+      persp.fov = fovDeg;
       persp.updateProjectionMatrix();
     }
     if (!controls) return;
@@ -862,7 +946,7 @@ function CameraRig({
         fromTarget: controls.target.clone(),
         toTarget: preset.target.clone(),
         start: performance.now(),
-        duration: focus ? 520 : 900,
+        duration: 520,
       };
     }
     // recenterNonce force le retour à la vue du joueur même si le preset n'a pas changé.
@@ -880,6 +964,11 @@ function CameraRig({
     if (t >= 1) transitionRef.current = null;
   });
 
+  const dx = preset.position.x - preset.target.x;
+  const dz = preset.position.z - preset.target.z;
+  const polar = Math.atan2(Math.hypot(dx, dz), preset.position.y - preset.target.y);
+  const dist = preset.position.distanceTo(preset.target);
+
   return (
     <OrbitControls
       ref={controlsRef}
@@ -887,14 +976,42 @@ function CameraRig({
       enablePan={false}
       enableDamping
       dampingFactor={0.08}
-      rotateSpeed={0.55}
-      zoomSpeed={0.7}
-      minDistance={7}
-      maxDistance={65}
-      minPolarAngle={0.06}
-      maxPolarAngle={1.34}
+      rotateSpeed={0.45}
+      zoomSpeed={0.6}
+      minDistance={dist * 0.72}
+      maxDistance={dist * 1.35}
+      minPolarAngle={Math.max(0.06, polar - 0.3)}
+      maxPolarAngle={Math.min(1.46, polar + 0.24)}
     />
   );
+}
+
+/** Oriente le plateau pour que la base du joueur soit en bas, sans bouger le décor. */
+function BoardOrientation({
+  rotation,
+  reducedMotion,
+  children,
+}: {
+  rotation: number;
+  reducedMotion: boolean;
+  children: React.ReactNode;
+}) {
+  const ref = useRef<THREE.Group>(null);
+  useLayoutEffect(() => {
+    if (ref.current) ref.current.rotation.y = rotation;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  useFrame((_, dt) => {
+    const group = ref.current;
+    if (!group) return;
+    if (reducedMotion) {
+      group.rotation.y = rotation;
+      return;
+    }
+    const k = 1 - Math.exp(-7 * Math.min(0.05, dt));
+    group.rotation.y += (rotation - group.rotation.y) * k;
+  });
+  return <group ref={ref}>{children}</group>;
 }
 
 function FpsProbe({ onSample }: { onSample?: (fps: number) => void }) {
@@ -928,9 +1045,18 @@ function SceneContents({
   reducedMotion,
   onSelectPawn,
   onFps,
+  hudInsets = { top: 0, bottom: 0 },
 }: LudoSceneProps) {
+  const { size } = useThree();
+  const preset = useMemo(
+    () => solveFraming({ W: size.width, H: size.height, topInset: hudInsets.top, bottomInset: hudInsets.bottom, topView }),
+    [size.width, size.height, hudInsets.top, hudInsets.bottom, topView],
+  );
+  const aspect = size.width / Math.max(1, size.height);
   const african = state.rules?.mode === 'african';
   const theme = BOARD_THEMES[boardSkin];
+  // Le plateau pivote d'un demi-tour pour les couleurs du fond : leur base passe en bas.
+  const boardRotation = viewColor === 1 || viewColor === 2 ? Math.PI : 0;
 
   const moveAnim = anim?.kind === 'move' ? anim : null;
   // Visage des dés au repos : le lancer en cours, le déplacement, sinon la dernière paire.
@@ -944,11 +1070,6 @@ function SceneContents({
   const die1 = rollFaces ? rollFaces[0] : african ? (pair?.[0] ?? 1) : (state.lastRoll ?? 1);
   const die2 = rollFaces ? rollFaces[1] : african ? (pair?.[1] ?? 1) : 1;
 
-  const focusPoint = useMemo<[number, number] | null>(() => {
-    if (!moveAnim) return null;
-    const landing = movePoint(moveAnim.color, moveAnim.to, moveAnim.pawnId, moveAnim.lane ?? null);
-    return [landing[0], landing[2]];
-  }, [moveAnim]);
   const burstPoints = useMemo(() => {
     if (!moveAnim) return [];
     const landing = movePoint(moveAnim.color, moveAnim.to, moveAnim.pawnId);
@@ -993,101 +1114,106 @@ function SceneContents({
 
   return (
     <>
-      <color attach="background" args={['#10122e']} />
-      <fog attach="fog" args={['#10122e', 95, 160]} />
+      <color attach="background" args={['#241b45']} />
+      <fog attach="fog" args={['#e6936f', 70, 330]} />
 
-      <hemisphereLight args={['#ffe8cc', '#22143a', 0.85]} />
-      <ambientLight intensity={0.28} color="#ffe6c8" />
+      <LagoonBackdrop quality={quality} reducedMotion={reducedMotion} camera={{ y: preset.position.y, z: preset.position.z, fov: preset.fov }} aspect={aspect} />
+
+      {/* Lumière de coucher de soleil : soleil bas derrière le plateau, appoint bleu doux devant */}
+      <hemisphereLight args={['#ffd9b0', '#3a2342', 0.5]} />
+      <ambientLight intensity={0.1} color="#ffe6cc" />
       <directionalLight
         castShadow={quality.shadows}
-        position={[7.5, 15, 10]}
-        intensity={2.35}
-        color="#ffd7a3"
+        position={[20, 30, 14]}
+        target-position={[0, 0, 0]}
+        intensity={1.9}
+        color="#ffd3a4"
         shadow-mapSize-width={quality.shadowMapSize}
         shadow-mapSize-height={quality.shadowMapSize}
-        shadow-camera-left={-13}
-        shadow-camera-right={13}
-        shadow-camera-top={13}
-        shadow-camera-bottom={-13}
+        shadow-camera-left={-13.5}
+        shadow-camera-right={13.5}
+        shadow-camera-top={13.5}
+        shadow-camera-bottom={-13.5}
         shadow-camera-near={1}
-        shadow-camera-far={42}
+        shadow-camera-far={90}
         shadow-bias={-0.0004}
         shadow-normalBias={0.035}
       />
-      <directionalLight position={[-9, 8, -8]} intensity={0.55} color="#8ea8ff" />
-      <pointLight position={[0, 5.5, -9]} intensity={45} distance={28} color="#ff9e5e" />
+      <directionalLight position={[-14, 9, -10]} intensity={0.38} color="#9fb6ff" />
       <Environment resolution={quality.envResolution} frames={1}>
-        <group rotation={[0, Math.PI / 3, 0]}>
-          <Lightformer form="rect" intensity={3.2} color="#ffe0b0" scale={[12, 8, 1]} position={[0, 8, 2]} rotation={[Math.PI / 2, 0, 0]} />
-          <Lightformer form="rect" intensity={1.6} color="#ffc27a" scale={[5, 12, 1]} position={[8, 2, 0]} rotation={[0, -Math.PI / 2, 0]} />
-          <Lightformer form="rect" intensity={1.3} color="#7e9cff" scale={[5, 12, 1]} position={[-8, 2, -2]} rotation={[0, Math.PI / 2, 0]} />
-          <Lightformer form="ring" intensity={1.3} color="#fff1d6" scale={5} position={[0, 7, -8]} rotation={[Math.PI / 2, 0, 0]} />
-          <Lightformer form="circle" intensity={0.9} color="#d6a6ff" scale={4} position={[-2, 3, 9]} rotation={[0, Math.PI, 0]} />
+        <group>
+          <Lightformer form="rect" intensity={1.4} color="#ffe2b8" scale={[14, 8, 1]} position={[0, 10, 4]} rotation={[Math.PI / 2, 0, 0]} />
+          <Lightformer form="circle" intensity={1.5} color="#ffd08a" scale={4.5} position={[5, 3.4, -14]} />
+          <Lightformer form="rect" intensity={0.8} color="#ffb86e" scale={[14, 3.4, 1]} position={[0, 2.2, -14]} />
+          <Lightformer form="rect" intensity={0.6} color="#7e9cff" scale={[6, 12, 1]} position={[-12, 3, 2]} rotation={[0, Math.PI / 2, 0]} />
+          <Lightformer form="rect" intensity={0.55} color="#c78cff" scale={[6, 12, 1]} position={[12, 3, 2]} rotation={[0, -Math.PI / 2, 0]} />
         </group>
       </Environment>
 
-      <CameraRig topView={topView} viewColor={viewColor ?? null} focus={focusPoint} recenterNonce={recenterNonce ?? 0} reducedMotion={reducedMotion} />
+      <CameraRig preset={preset} recenterNonce={recenterNonce ?? 0} reducedMotion={reducedMotion} />
       <FpsProbe onSample={onFps} />
 
       <ShakeGroup anim={anim} reducedMotion={reducedMotion}>
-        <BoardModel skin={boardSkin} showSafe={!african} />
+        <BoardOrientation rotation={boardRotation} reducedMotion={reducedMotion}>
+          <BoardModel skin={boardSkin} showSafe={!african} />
 
-        {/* Anneau doré autour du dé, au centre du plateau */}
-        <mesh position={[0, 0.095, 0]} rotation={[Math.PI / 2, 0, 0]}>
-          <torusGeometry args={[0.64, 0.032, 12, 56]} />
-          <meshPhysicalMaterial color={theme.gold} metalness={0.9} roughness={0.2} envMapIntensity={1.5} />
-        </mesh>
+          {/* Anneau doré autour des dés, au centre du plateau */}
+          <mesh position={[0, 0.088, 0]} rotation={[Math.PI / 2, 0, 0]}>
+            <torusGeometry args={[african ? 0.95 : 0.72, 0.03, 12, 64]} />
+            <meshPhysicalMaterial color={theme.gold} metalness={0.9} roughness={0.2} envMapIntensity={1.5} />
+          </mesh>
 
-        <PawnLayer
-          state={state}
-          anim={anim}
-          pionSkin={pionSkin}
-          interactiveColor={interactiveColor}
-          reducedMotion={reducedMotion}
-          onSelectPawn={onSelectPawn}
-        />
+          <PawnLayer
+            state={state}
+            anim={anim}
+            pionSkin={pionSkin}
+            interactiveColor={interactiveColor}
+            reducedMotion={reducedMotion}
+            onSelectPawn={onSelectPawn}
+          />
 
-        <Dice3D
-          skin={diceSkin}
-          face={die1}
-          anim={anim?.kind === 'roll' ? anim : null}
-          reducedMotion={reducedMotion}
-          which={1}
-          rest={african ? DICE_REST_1 : DICE_REST}
-          dieScale={african ? 0.72 : 0.86}
-        />
-        {african && (
           <Dice3D
             skin={diceSkin}
-            face={die2}
+            face={die1}
             anim={anim?.kind === 'roll' ? anim : null}
             reducedMotion={reducedMotion}
-            which={2}
-            rest={DICE_REST_2}
-            dieScale={0.72}
+            which={1}
+            rest={african ? DICE_REST_1 : DICE_REST}
+            dieScale={african ? 0.8 : 0.9}
           />
-        )}
+          {african && (
+            <Dice3D
+              skin={diceSkin}
+              face={die2}
+              anim={anim?.kind === 'roll' ? anim : null}
+              reducedMotion={reducedMotion}
+              which={2}
+              rest={DICE_REST_2}
+              dieScale={0.8}
+            />
+          )}
 
-        {burstPoints.map((burst, index) => (
-          <ParticleBurst
-            key={`${moveAnim?.nonce}-${index}`}
-            origin={burst.origin}
-            color={burst.color}
-            start={burst.start}
-            duration={burst.duration}
-            count={burst.count}
-            spread={burst.spread}
-            seed={burst.seed}
-            size={burst.size}
-          />
-        ))}
+          {burstPoints.map((burst, index) => (
+            <ParticleBurst
+              key={`${moveAnim?.nonce}-${index}`}
+              origin={burst.origin}
+              color={burst.color}
+              start={burst.start}
+              duration={burst.duration}
+              count={burst.count}
+              spread={burst.spread}
+              seed={burst.seed}
+              size={burst.size}
+            />
+          ))}
+        </BoardOrientation>
       </ShakeGroup>
 
       <Fireworks state={state} quality={quality} reducedMotion={reducedMotion} />
 
       {quality.bloom && !reducedMotion && (
         <EffectComposer multisampling={0}>
-          <Bloom mipmapBlur luminanceThreshold={1.02} intensity={0.42} radius={0.72} />
+          <Bloom mipmapBlur luminanceThreshold={1.12} intensity={0.22} radius={0.55} />
         </EffectComposer>
       )}
     </>
@@ -1109,6 +1235,8 @@ export interface LudoSceneProps {
   reducedMotion: boolean;
   onSelectPawn?: (pawnId: number, moveId?: string) => void;
   onFps?: (fps: number) => void;
+  /** Hauteur du HUD en haut et en bas (px) : le plateau se cadre entre les deux. */
+  hudInsets?: HudInsets;
 }
 
 /** Scène 3D complète du Ludo. À charger en dynamic import avec ssr: false. */
@@ -1116,9 +1244,9 @@ export default function LudoScene(props: LudoSceneProps) {
   const { quality } = props;
   return (
     <Canvas
-      shadows={quality.shadows}
+      shadows={quality.shadows ? 'percentage' : false}
       dpr={quality.dpr}
-      camera={{ fov: 36, near: 0.1, far: 120, position: [0, 15, 12] }}
+      camera={{ fov: 34, near: 0.2, far: 900, position: [0, 10, 26] }}
       gl={{
         antialias: quality.tier !== 'low',
         alpha: false,
@@ -1127,7 +1255,7 @@ export default function LudoScene(props: LudoSceneProps) {
       }}
       onCreated={({ gl }) => {
         gl.toneMapping = THREE.ACESFilmicToneMapping;
-        gl.toneMappingExposure = 1.06;
+        gl.toneMappingExposure = 0.94;
         gl.outputColorSpace = THREE.SRGBColorSpace;
       }}
       style={{ touchAction: 'none' }}

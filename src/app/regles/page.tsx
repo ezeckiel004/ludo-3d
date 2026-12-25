@@ -70,7 +70,7 @@ const AFRICAN_RULES: Array<{ n: number; title: string; text: string; icon?: Reac
   {
     n: 8,
     title: 'Capture par derrière',
-    text: 'Un pion peut reculer d’une valeur d’un dé, ou de la somme des deux, uniquement pour capturer un pion adverse. Il ne repasse jamais derrière sa case de départ, sauf pour la capture rapide après une sortie (règle 11). Sur le plateau, une flèche signale un pion qui peut reculer pour capturer.',
+    text: 'Un pion peut reculer d’une valeur d’un dé, ou de la somme des deux, uniquement pour capturer un pion adverse. Il ne repasse jamais derrière sa case de départ, sauf pour la capture rapide depuis la case de départ (règle 11). Sur le plateau, une flèche signale un pion qui peut reculer pour capturer.',
     icon: <Undo2 className="h-4 w-4" />,
   },
   {
@@ -87,7 +87,7 @@ const AFRICAN_RULES: Array<{ n: number; title: string; text: string; icon?: Reac
   {
     n: 11,
     title: 'Capture sans arrivée, sauf capture rapide',
-    text: 'Une capture ordinaire, par l’avant ou par l’arrière, ne fait pas arriver le pion à la maison : il s’arrête sur la case de capture et continue son parcours normalement. Exception : juste après une sortie de base avec le 6, si un adversaire se trouve exactement à la valeur de l’autre dé derrière la case de départ (de 1 à 6 cases), le pion sorti peut reculer pour le capturer, même derrière sa case de départ. Le pion adverse retourne à sa base et le pion qui a capturé va directement à l’arrivée (il ne rejoue plus). La capture est facultative : on peut avancer à la place. Les deux choix sont affichés dans « Coups possibles ».',
+    text: 'Une capture ordinaire, par l’avant ou par l’arrière, ne fait pas arriver le pion à la maison : il s’arrête sur la case de capture et continue son parcours normalement. Exception : un pion posé sur sa case de départ (sorti avec un 6) peut reculer de la valeur d’un dé, même derrière sa case de départ, pour capturer un adversaire placé exactement à cette distance derrière le départ (de 1 à 6 cases). Le pion adverse retourne à sa base et le pion qui a capturé va directement à l’arrivée (il ne rejoue plus). La capture est facultative : on peut avancer à la place. Les deux choix sont affichés dans « Coups possibles ».',
     icon: <Undo2 className="h-4 w-4" />,
   },
   {
