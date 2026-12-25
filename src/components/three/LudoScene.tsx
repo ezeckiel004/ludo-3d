@@ -839,7 +839,7 @@ function solveFraming(opts: {
   const aspect = W / Math.max(1, H);
   const portrait = aspect < 0.85;
   // Objectif large : on voit le plateau de plus haut (plus lisible) sans écraser le paysage.
-  const fovDeg = topView ? 30 : portrait ? 86 : 82;
+  const fovDeg = topView ? 30 : portrait ? 86 : 100;
   const fov = THREE.MathUtils.degToRad(fovDeg);
   const tanHalf = Math.tan(fov / 2);
   const gap = Math.max(5, Math.min(W, H) * 0.012);
@@ -858,7 +858,8 @@ function solveFraming(opts: {
   } else {
     // Ligne d'horizon juste sous le HUD : le soleil et le rivage restent visibles,
     // et la caméra prend de la hauteur pour mieux voir le plateau.
-    const horizonPx = safeTop + Math.max(6, H * 0.024);
+    // Ordinateur : horizon au ras du HUD et objectif plus large, donc caméra plus haute.
+    const horizonPx = safeTop + Math.max(6, H * (portrait ? 0.024 : 0.012));
     const ndcH = Math.max(0.12, 1 - (2 * horizonPx) / H);
     delta = Math.atan(ndcH * tanHalf);
     maxH = Math.max(40, safeBottom - (horizonPx + Math.max(6, H * 0.024)));
