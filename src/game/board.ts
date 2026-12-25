@@ -157,6 +157,14 @@ export function worldForProgress(color: Color, pos: number): [number, number] | 
   return coord ? gridToWorld(coord) : null;
 }
 
+/** Position monde sur la piste commune pour un décalage quelconque (négatif = derrière le départ). */
+export function worldForTrackOffset(color: Color, offset: number): [number, number] | null {
+  const cell =
+    (((START_OFFSETS[color] + offset) % TRACK_COORDS.length) + TRACK_COORDS.length) % TRACK_COORDS.length;
+  const coord = TRACK_COORDS[cell];
+  return coord ? gridToWorld(coord) : null;
+}
+
 /** Position monde d'un pion dans sa base. */
 export function baseSlot(color: Color, pawnId: number): [number, number] {
   const slot = BASE_SLOTS[color][pawnId % 4]!;

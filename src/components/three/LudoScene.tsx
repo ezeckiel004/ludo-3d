@@ -16,6 +16,7 @@ import {
   HOME_AREAS,
   stackOffset,
   worldForProgress,
+  worldForTrackOffset,
 } from '@/game/board';
 import { COLOR_HEX, type Color } from '@/game/constants';
 import { currentPlayer, getLegalMoves } from '@/game/engine';
@@ -142,6 +143,11 @@ function movePoint(color: Color, pos: number, pawnId: number, lane?: Color | nul
   if (pos === 56) {
     const [x, z] = finishWorld(color, pawnId);
     return [x, FINISH_Y, z];
+  }
+  // Positions négatives : recul derrière la case de départ (capture rapide).
+  if (pos < 0) {
+    const world = worldForTrackOffset(color, pos);
+    return world ? [world[0], TRACK_Y, world[1]] : [0, TRACK_Y, 0];
   }
   // Cases 51..55 : couloir adverse quand `lane` est fourni.
   if (pos >= 51 && pos <= 55 && lane != null) {
@@ -346,9 +352,11 @@ function PawnLayer({
   const playableIds = new Set(canInteract ? legalMoves.map((m) => m.pawnId) : []);
   const backwardIds = new Set(canInteract ? legalMoves.filter((m) => m.backward).map((m) => m.pawnId) : []);
   const firstMoveByPawn = new Map<number, string>();
+  const moveCountByPawn = new Map<number, number>();
   if (canInteract) {
     for (const move of legalMoves) {
       if (!firstMoveByPawn.has(move.pawnId)) firstMoveByPawn.set(move.pawnId, move.id);
+      moveCountByPawn.set(move.pawnId, (moveCountByPawn.get(move.pawnId) ?? 0) + 1);
     }
   }
   const moveAnim = anim?.kind === 'move' ? anim : null;
@@ -367,7 +375,12 @@ function PawnLayer({
       : worldForProgress(previewMove.color, previewMove.to)
     : null;
 
-  const selectPawn = (pawnId: number) => onSelectPawn?.(pawnId, firstMoveByPawn.get(pawnId));
+  // Plusieurs coups possibles pour ce pion (avancer ou capturer par derrière) :
+  // on le sélectionne pour laisser le choix dans la barre « Coups possibles ».
+  const selectPawn = (pawnId: number) => {
+    if ((moveCountByPawn.get(pawnId) ?? 0) === 1) onSelectPawn?.(pawnId, firstMoveByPawn.get(pawnId));
+    else onSelectPawn?.(pawnId);
+  };
 
   return (
     <group>

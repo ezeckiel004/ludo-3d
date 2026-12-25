@@ -65,6 +65,8 @@ export interface LegalMove {
   backward: boolean;
   /** Couloir adverse dans lequel le pion entre pour capturer (règle africaine 9). */
   laneTarget: Color | null;
+  /** Capture rapide : recul juste après une sortie de base, le pion va directement à l'arrivée. */
+  quickCapture?: boolean;
 }
 
 export type GameEvent =
@@ -146,6 +148,11 @@ export interface GameState {
    * Il ne peut pas jouer le dé restant (un autre pion doit le jouer).
    */
   singleDiePawn?: number | null;
+  /**
+   * Mode africain : pion sorti de base avec un 6 lors du lancer en cours.
+   * Il peut jouer le dé restant, y compris une capture rapide par derrière.
+   */
+  exitedPawn?: number | null;
   /** Mode africain à 2 joueurs : correspondance place de salon → couleur moteur. */
   seats?: SeatRef[];
 }

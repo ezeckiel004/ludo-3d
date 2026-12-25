@@ -170,7 +170,7 @@ describe('règle 3 — un 6 sur un dé pour sortir', () => {
     expect(exits.some((m) => m.entered && m.diceMask === 3)).toBe(false);
   });
 
-  it('le dé restant se joue après la sortie si un autre pion peut avancer', () => {
+  it('le dé restant se joue après la sortie : le pion sorti ou un autre pion', () => {
     let state = place(game(), 0, [-1, 10, -1, -1]);
     state = roll(state, 6, 2);
     const exit = getLegalMoves(state).find((m) => m.pawnId === 0 && m.entered)!;
@@ -179,13 +179,188 @@ describe('règle 3 — un 6 sur un dé pour sortir', () => {
     expect(state.phase).toBe('move');
     expect(state.diceValues).toEqual([2]);
     const remaining = getLegalMoves(state);
-    // Le pion qui vient de sortir avec un seul dé ne joue pas le dé restant.
-    expect(remaining).toHaveLength(1);
-    expect(remaining[0]!.pawnId).toBe(1);
-    expect(remaining[0]!.to).toBe(12);
-    state = applyMove(state, 0, 1, remaining[0]!.id).state;
+    // Le pion sorti peut avancer avec le dé restant, et l'autre pion aussi.
+    expect(remaining.map((m) => `${m.pawnId}:${m.to}`).sort()).toEqual(['0:2', '1:12']);
+    const other = remaining.find((m) => m.pawnId === 1)!;
+    state = applyMove(state, 0, 1, other.id).state;
     expect(state.players[0]!.pawns[1]!.pos).toBe(12);
     expect(state.turn).toBe(1);
+  });
+});
+
+describe('règle 1 — sortie puis déplacement du dé restant', () => {
+  it('tous les pions à la base avec 6 + 4 : un pion sort, puis avance de 4 tout seul', () => {
+    let state = roll(game(), 6, 4);
+    const exits = getLegalMoves(state);
+    expect(exits).toHaveLength(4);
+    expect(exits.every((m) => m.entered && m.to === 0)).toBe(true);
+    state = applyMove(state, 0, 0, exits[0]!.id).state;
+    expect(state.players[0]!.pawns[0]!.pos).toBe(0);
+    expect(state.phase).toBe('move');
+    expect(state.diceValues).toEqual([4]);
+    const remaining = getLegalMoves(state);
+    // Seul le pion sorti peut jouer le 4 : un seul coup, joué automatiquement.
+    expect(remaining).toHaveLength(1);
+    expect(remaining[0]!.pawnId).toBe(0);
+    expect(remaining[0]!.to).toBe(4);
+    expect(remaining[0]!.diceMask).toBe(1);
+    state = applyMove(state, 0, 0, remaining[0]!.id).state;
+    expect(state.players[0]!.pawns[0]!.pos).toBe(4);
+    expect(state.turn).toBe(1);
+    expect(state.phase).toBe('roll');
+  });
+
+  it('l’ordre des dés ne compte pas : 4 + 6 = sortie puis 4 cases', () => {
+    let state = roll(game(), 4, 6);
+    const exits = getLegalMoves(state);
+    expect(exits).toHaveLength(4);
+    expect(exits.every((m) => m.entered && m.to === 0 && m.diceMask === 2)).toBe(true);
+    state = applyMove(state, 0, 0, exits[0]!.id).state;
+    expect(state.diceValues).toEqual([4]);
+    const remaining = getLegalMoves(state);
+    expect(remaining).toHaveLength(1);
+    expect(remaining[0]!.to).toBe(4);
+    state = applyMove(state, 0, 0, remaining[0]!.id).state;
+    expect(state.players[0]!.pawns[0]!.pos).toBe(4);
+    expect(state.turn).toBe(1);
+  });
+
+  it('si un autre pion est en jeu, on choisit le pion qui joue le dé restant', () => {
+    let state = place(game(), 0, [-1, 10, -1, -1]);
+    state = roll(state, 6, 4);
+    const exit = getLegalMoves(state).find((m) => m.pawnId === 0 && m.entered)!;
+    state = applyMove(state, 0, 0, exit.id).state;
+    expect(state.diceValues).toEqual([4]);
+    const remaining = getLegalMoves(state);
+    expect(remaining.map((m) => `${m.pawnId}:${m.to}`).sort()).toEqual(['0:4', '1:14']);
+    // Utiliser le 4 sur l'autre pion laisse le pion sorti sur sa case de départ.
+    const other = remaining.find((m) => m.pawnId === 1)!;
+    state = applyMove(state, 0, 1, other.id).state;
+    expect(state.players[0]!.pawns[0]!.pos).toBe(0);
+    expect(state.players[0]!.pawns[1]!.pos).toBe(14);
+    expect(state.turn).toBe(1);
+  });
+
+  it('double 6 : sortir deux pions', () => {
+    let state = place(game(), 0, [-1, -1, 56, 56]);
+    state = roll(state, 6, 6);
+    const exits = getLegalMoves(state);
+    expect(exits.filter((m) => m.entered)).toHaveLength(2);
+    state = applyMove(state, 0, 0, exits.find((m) => m.pawnId === 0 && m.entered)!.id).state;
+    expect(state.phase).toBe('move');
+    expect(state.diceValues).toEqual([6]);
+    const second = getLegalMoves(state).find((m) => m.pawnId === 1 && m.entered)!;
+    expect(second).toBeTruthy();
+    state = applyMove(state, 0, 1, second.id).state;
+    expect(state.players[0]!.pawns[0]!.pos).toBe(0);
+    expect(state.players[0]!.pawns[1]!.pos).toBe(0);
+    expect(state.phase).toBe('roll');
+    expect(state.turn).toBe(0);
+    expect(state.events.some((e) => e.type === 'bonus' && e.reason === 'double_six')).toBe(true);
+  });
+
+  it('double 6 : sortir un pion et l’avancer de 6', () => {
+    let state = place(game(), 0, [-1, 10, 56, 56]);
+    state = roll(state, 6, 6);
+    const exit = getLegalMoves(state).find((m) => m.pawnId === 0 && m.entered)!;
+    state = applyMove(state, 0, 0, exit.id).state;
+    expect(state.diceValues).toEqual([6]);
+    const forward = getLegalMoves(state).find((m) => m.pawnId === 0 && !m.entered && m.to === 6)!;
+    expect(forward).toBeTruthy();
+    state = applyMove(state, 0, 0, forward.id).state;
+    expect(state.players[0]!.pawns[0]!.pos).toBe(6);
+    expect(state.phase).toBe('roll');
+    expect(state.turn).toBe(0);
+  });
+});
+
+describe('capture rapide par derrière depuis la sortie', () => {
+  // Vert : progression 35 = case 48, soit 4 cases derrière le départ rouge (case 0).
+  function quickSetup(first: number, second: number) {
+    let state = place(game([0, 1]), 0, [-1, -1, 56, 56]);
+    state = place(state, 1, [35, -1, -1, -1]);
+    state = roll(state, first, second);
+    const exit = getLegalMoves(state).find((m) => m.pawnId === 0 && m.entered)!;
+    return applyMove(state, 0, 0, exit.id).state;
+  }
+
+  it('après 6 + 4, propose d’avancer de 4 ou de reculer de 4 pour capturer et arriver', () => {
+    const state = quickSetup(6, 4);
+    expect(state.diceValues).toEqual([4]);
+    const moves = getLegalMoves(state);
+    expect(moves).toHaveLength(2);
+    const advance = moves.find((m) => !m.backward)!;
+    expect(advance.to).toBe(4);
+    expect(advance.finished).toBe(false);
+    const quick = moves.find((m) => m.quickCapture)!;
+    expect(quick).toBeTruthy();
+    expect(quick.backward).toBe(true);
+    expect(quick.from).toBe(0);
+    expect(quick.to).toBe(FINISH_POSITION);
+    expect(quick.finished).toBe(true);
+    expect(quick.captures).toEqual([{ color: 1, pawnId: 0 }]);
+    expect(quick.path).toEqual([0, -1, -2, -3, -4, FINISH_POSITION]);
+  });
+
+  it('la capture rapide envoie le pion à l’arrivée et le pion adverse à sa base, sans relance', () => {
+    let state = quickSetup(6, 4);
+    const quick = getLegalMoves(state).find((m) => m.quickCapture)!;
+    state = applyMove(state, 0, 0, quick.id).state;
+    expect(state.players[0]!.pawns[0]!.pos).toBe(FINISH_POSITION);
+    // Deux pions rouges étaient déjà à l'arrivée, le troisième vient d'y arriver.
+    expect(state.players[0]!.pawnsFinished).toBe(3);
+    expect(state.players[0]!.captures).toBe(1);
+    expect(state.players[1]!.pawns[0]!.pos).toBe(-1);
+    expect(state.players[1]!.pawnsLost).toBe(1);
+    expect(state.events.some((e) => e.type === 'capture')).toBe(true);
+    expect(state.events.some((e) => e.type === 'finish')).toBe(true);
+    expect(state.turn).toBe(1);
+    expect(state.phase).toBe('roll');
+  });
+
+  it('la capture est facultative : on peut avancer à la place', () => {
+    let state = quickSetup(6, 4);
+    const advance = getLegalMoves(state).find((m) => !m.backward)!;
+    state = applyMove(state, 0, 0, advance.id).state;
+    expect(state.players[0]!.pawns[0]!.pos).toBe(4);
+    expect(state.players[0]!.pawnsFinished).toBe(2);
+    expect(state.players[0]!.captures).toBe(0);
+    expect(state.players[1]!.pawns[0]!.pos).toBe(35);
+    expect(state.turn).toBe(1);
+  });
+
+  it('l’ordre 4 + 6 donne la même capture rapide', () => {
+    const state = quickSetup(4, 6);
+    expect(state.diceValues).toEqual([4]);
+    const quick = getLegalMoves(state).find((m) => m.quickCapture)!;
+    expect(quick).toBeTruthy();
+    expect(quick.to).toBe(FINISH_POSITION);
+    expect(quick.captures).toEqual([{ color: 1, pawnId: 0 }]);
+  });
+
+  it('vaut pour les autres valeurs de 1 à 6 (exemple avec 3 : vert en case 49)', () => {
+    let state = place(game([0, 1]), 0, [-1, -1, 56, 56]);
+    state = place(state, 1, [36, -1, -1, -1]); // (13 + 36) % 52 = 49 = 3 cases derrière le départ rouge
+    state = roll(state, 6, 3);
+    state = applyMove(state, 0, 0, getLegalMoves(state).find((m) => m.pawnId === 0 && m.entered)!.id).state;
+    expect(state.diceValues).toEqual([3]);
+    const quick = getLegalMoves(state).find((m) => m.quickCapture)!;
+    expect(quick).toBeTruthy();
+    expect(quick.path).toEqual([0, -1, -2, -3, FINISH_POSITION]);
+    state = applyMove(state, 0, 0, quick.id).state;
+    expect(state.players[0]!.pawns[0]!.pos).toBe(FINISH_POSITION);
+    expect(state.players[1]!.pawns[0]!.pos).toBe(-1);
+  });
+
+  it('aucune capture rapide si aucun adversaire n’est exactement derrière le départ', () => {
+    let state = place(game([0, 1]), 0, [-1, -1, 56, 56]);
+    state = place(state, 1, [35, -1, -1, -1]); // case 48 : 4 cases derrière, pas 2
+    state = roll(state, 6, 2);
+    state = applyMove(state, 0, 0, getLegalMoves(state).find((m) => m.pawnId === 0 && m.entered)!.id).state;
+    const moves = getLegalMoves(state);
+    expect(moves.some((m) => m.quickCapture || m.backward)).toBe(false);
+    expect(moves).toHaveLength(1);
+    expect(moves[0]!.to).toBe(2);
   });
 });
 

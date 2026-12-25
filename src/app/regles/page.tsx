@@ -45,12 +45,12 @@ const AFRICAN_RULES: Array<{ n: number; title: string; text: string; icon?: Reac
   {
     n: 3,
     title: 'Sortie de base',
-    text: 'Il faut un 6 sur l’un des deux dés pour sortir un pion. La sortie consomme ce 6 ; l’autre dé reste jouable.',
+    text: 'Il faut un 6 sur l’un des deux dés pour sortir un pion. Le 6 sort le pion sur sa case de départ ; l’autre dé reste à jouer. Si le pion sorti est le seul pion en jeu, il avance automatiquement de la valeur de l’autre dé (6 + 4 = sortie puis 4 cases). Si d’autres pions sont en jeu, on choisit le pion qui joue l’autre dé. L’ordre des dés ne compte pas : 4 + 6 donne la même chose que 6 + 4. Avec un double 6, on peut sortir deux pions, ou sortir un pion et l’avancer de 6.',
   },
   {
     n: 4,
     title: 'Répartition des dés',
-    text: 'Les deux valeurs se répartissent sur deux pions différents (un dé par pion) ou s’additionnent sur un seul pion. Un même pion ne fait qu’une action par lancer : un pion qui capture avec un dé ne peut pas avancer avec l’autre dé, un autre pion doit jouer ce dé. S’il n’y a pas d’autre pion jouable, on avance avec la somme des deux dés. Tous les coups possibles sont affichés en bas de l’écran, avec le dé ou la somme utilisés.',
+    text: 'Les deux valeurs se répartissent sur deux pions différents (un dé par pion) ou s’additionnent sur un seul pion. Un même pion ne fait qu’une action par lancer : un pion qui capture avec un dé ne peut pas avancer avec l’autre dé, un autre pion doit jouer ce dé. S’il n’y a pas d’autre pion jouable, on avance avec la somme des deux dés. Exception : le pion qui vient de sortir de base peut jouer le dé restant (règle 3). Tous les coups possibles sont affichés en bas de l’écran, avec le dé ou la somme utilisés.',
   },
   {
     n: 5,
@@ -70,7 +70,7 @@ const AFRICAN_RULES: Array<{ n: number; title: string; text: string; icon?: Reac
   {
     n: 8,
     title: 'Capture par derrière',
-    text: 'Un pion peut reculer d’une valeur d’un dé, ou de la somme des deux, uniquement pour capturer un pion adverse. Il ne repasse jamais derrière sa case de départ. Sur le plateau, une flèche signale un pion qui peut reculer pour capturer.',
+    text: 'Un pion peut reculer d’une valeur d’un dé, ou de la somme des deux, uniquement pour capturer un pion adverse. Il ne repasse jamais derrière sa case de départ, sauf pour la capture rapide après une sortie (règle 11). Sur le plateau, une flèche signale un pion qui peut reculer pour capturer.',
     icon: <Undo2 className="h-4 w-4" />,
   },
   {
@@ -86,8 +86,9 @@ const AFRICAN_RULES: Array<{ n: number; title: string; text: string; icon?: Reac
   },
   {
     n: 11,
-    title: 'Capture sans arrivée',
-    text: 'Une capture, par l’avant ou par l’arrière, ne fait pas arriver le pion à la maison. Le pion qui capture s’arrête sur la case de capture et continue ensuite son parcours normalement. Il n’arrive qu’avec le nombre exact dans son propre couloir final.',
+    title: 'Capture sans arrivée, sauf capture rapide',
+    text: 'Une capture ordinaire, par l’avant ou par l’arrière, ne fait pas arriver le pion à la maison : il s’arrête sur la case de capture et continue son parcours normalement. Exception : juste après une sortie de base avec le 6, si un adversaire se trouve exactement à la valeur de l’autre dé derrière la case de départ (de 1 à 6 cases), le pion sorti peut reculer pour le capturer, même derrière sa case de départ. Le pion adverse retourne à sa base et le pion qui a capturé va directement à l’arrivée (il ne rejoue plus). La capture est facultative : on peut avancer à la place. Les deux choix sont affichés dans « Coups possibles ».',
+    icon: <Undo2 className="h-4 w-4" />,
   },
   {
     n: 12,
