@@ -392,7 +392,7 @@ export function GameView({
                   sound.play('click');
                 }}
                 aria-label="Recentrer la caméra"
-                title="Recentrer la caméra sur ton côté"
+                title="Recentrer la caméra sur ton côté (efface ta vue réglée)"
               >
                 <Crosshair className="h-4 w-4" />
               </button>
@@ -401,7 +401,6 @@ export function GameView({
                 className="icon-btn h-10 w-10"
                 onClick={() => {
                   setTopView((v) => !v);
-                  setRecenterNonce((v) => v + 1);
                   sound.play('click');
                 }}
                 aria-label={topView ? 'Vue inclinée' : 'Vue de dessus'}
@@ -463,6 +462,9 @@ export function GameView({
                       className="h-4 w-4 accent-[#F5C451]"
                     />
                   </label>
+                  <p className="text-[0.68rem] leading-relaxed text-ivory/40">
+                    Déplace la caméra avec la souris ou deux doigts sur le plateau : ta vue est gardée pour ce joueur, au tour suivant comme à la prochaine partie.
+                  </p>
                   <p className="text-[0.68rem] leading-relaxed text-ivory/40">
                     {quality.tier === 'low' ? 'Qualité basse' : quality.tier === 'medium' ? 'Qualité moyenne' : 'Qualité haute'}
                     {qualitySetting === 'auto' ? ' (automatique)' : ''} · {Math.round(quality.dpr * 100) / 100}x

@@ -6,6 +6,7 @@ import { Environment, Lightformer, OrbitControls, RoundedBox } from '@react-thre
 import { Bloom, EffectComposer } from '@react-three/postprocessing';
 import * as THREE from 'three';
 import { BoardModel, BOARD_THEMES } from '@/components/three/BoardModel';
+import { clearView, loadView, rotatePoseY, saveView } from '@/lib/cameraViews';
 import { DiceModel, faceQuaternion } from '@/components/three/DiceModel';
 import { LagoonBackdrop } from '@/components/three/LagoonBackdrop';
 import { PawnModel } from '@/components/three/PawnModel';
@@ -838,8 +839,8 @@ function solveFraming(opts: {
   const { W, H, topInset, bottomInset, topView } = opts;
   const aspect = W / Math.max(1, H);
   const portrait = aspect < 0.85;
-  // Objectif large : on voit le plateau de plus haut (plus lisible) sans écraser le paysage.
-  const fovDeg = topView ? 30 : portrait ? 86 : 100;
+  // Objectif normal : le plateau carré garde une vraie perspective 3D, sans déformation.
+  const fovDeg = topView ? 30 : portrait ? 86 : 66;
   const fov = THREE.MathUtils.degToRad(fovDeg);
   const tanHalf = Math.tan(fov / 2);
   const gap = Math.max(5, Math.min(W, H) * 0.012);
@@ -855,14 +856,18 @@ function solveFraming(opts: {
     delta = THREE.MathUtils.degToRad(78);
     maxH = Math.max(60, safeBottom - safeTop);
     alignY = (safeTop + safeBottom) / 2;
-  } else {
-    // Ligne d'horizon juste sous le HUD : le soleil et le rivage restent visibles,
-    // et la caméra prend de la hauteur pour mieux voir le plateau.
-    // Ordinateur : horizon au ras du HUD et objectif plus large, donc caméra plus haute.
-    const horizonPx = safeTop + Math.max(6, H * (portrait ? 0.024 : 0.012));
+  } else if (portrait) {
+    // Portrait : horizon juste sous le HUD, le soleil, le rivage et les palmiers restent visibles.
+    const horizonPx = safeTop + Math.max(6, H * 0.024);
     const ndcH = Math.max(0.12, 1 - (2 * horizonPx) / H);
     delta = Math.atan(ndcH * tanHalf);
     maxH = Math.max(40, safeBottom - (horizonPx + Math.max(6, H * 0.024)));
+    alignY = safeBottom;
+  } else {
+    // Paysage : caméra haute avec un objectif normal ; le plateau occupe la hauteur utile
+    // et garde ses quatre côtés bien cadrés.
+    delta = THREE.MathUtils.degToRad(38);
+    maxH = Math.max(40, safeBottom - safeTop - 8);
     alignY = safeBottom;
   }
 
@@ -901,17 +906,24 @@ function solveFraming(opts: {
 }
 
 /**
- * Caméra fixe par rapport au décor : ma base est toujours en bas (le plateau pivote d'un demi-tour
- * pour les couleurs du fond), le ciel et la lagune restent au-dessus du plateau.
+ * Caméra du joueur : cadrage par défaut, ou la vue que le joueur a réglée à la main.
+ * Chaque joueur (couleur de base) garde sa vue : elle revient à son tour et au prochain lancement.
+ * Ma base est toujours en bas (le plateau pivote d'un demi-tour pour les couleurs du fond).
  */
 function CameraRig({
   preset,
   recenterNonce,
   reducedMotion,
+  viewKey,
+  rotation,
+  topView,
 }: {
   preset: CameraPreset;
   recenterNonce: number;
   reducedMotion: boolean;
+  viewKey: string;
+  rotation: number;
+  topView: boolean;
 }) {
   const camera = useThree((s) => s.camera);
   const controlsRef = useRef<ComponentRef<typeof OrbitControls>>(null);
@@ -924,6 +936,12 @@ function CameraRig({
     duration: number;
   } | null>(null);
   const firstRef = useRef(true);
+  const lastRecenterRef = useRef(recenterNonce);
+  const seatRef = useRef({ viewKey, rotation, topView });
+
+  useEffect(() => {
+    seatRef.current = { viewKey, rotation, topView };
+  }, [viewKey, rotation, topView]);
 
   useEffect(() => {
     const controls = controlsRef.current;
@@ -934,25 +952,59 @@ function CameraRig({
       persp.updateProjectionMatrix();
     }
     if (!controls) return;
+
+    const recentered = recenterNonce !== lastRecenterRef.current;
+    lastRecenterRef.current = recenterNonce;
+    // « Recentrer » efface la vue enregistrée du joueur et remet le cadrage par défaut.
+    if (recentered) clearView(viewKey);
+
+    let toPos = preset.position.clone();
+    let toTarget = preset.target.clone();
+    if (!topView && !recentered) {
+      const saved = loadView(viewKey);
+      if (saved) {
+        const world = rotatePoseY(saved, rotation);
+        toPos = new THREE.Vector3(world.position[0], world.position[1], world.position[2]);
+        toTarget = new THREE.Vector3(world.target[0], world.target[1], world.target[2]);
+      }
+    }
+
     if (firstRef.current || reducedMotion) {
       firstRef.current = false;
-      camera.position.copy(preset.position);
-      controls.target.copy(preset.target);
+      camera.position.copy(toPos);
+      controls.target.copy(toTarget);
       controls.update();
       transitionRef.current = null;
     } else {
       transitionRef.current = {
         fromPos: camera.position.clone(),
-        toPos: preset.position.clone(),
+        toPos,
         fromTarget: controls.target.clone(),
-        toTarget: preset.target.clone(),
+        toTarget,
         start: performance.now(),
         duration: 520,
       };
     }
     // recenterNonce force le retour à la vue du joueur même si le preset n'a pas changé.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [preset, camera, reducedMotion, recenterNonce]);
+  }, [preset, camera, reducedMotion, recenterNonce, viewKey, topView]);
+
+  // Fin d'un geste sur la caméra (souris ou doigt) : la vue du joueur est enregistrée.
+  const rememberView = useCallback(() => {
+    const controls = controlsRef.current;
+    const seat = seatRef.current;
+    if (!controls || seat.topView) return;
+    saveView(
+      seat.viewKey,
+      rotatePoseY(
+        {
+          position: [camera.position.x, camera.position.y, camera.position.z],
+          target: [controls.target.x, controls.target.y, controls.target.z],
+        },
+        -seat.rotation,
+      ),
+    );
+  }, [camera]);
 
   useFrame(() => {
     const controls = controlsRef.current;
@@ -979,10 +1031,11 @@ function CameraRig({
       dampingFactor={0.08}
       rotateSpeed={0.45}
       zoomSpeed={0.6}
-      minDistance={dist * 0.72}
-      maxDistance={dist * 1.35}
-      minPolarAngle={Math.max(0.06, polar - 0.3)}
-      maxPolarAngle={Math.min(1.46, polar + 0.24)}
+      minDistance={dist * 0.6}
+      maxDistance={dist * 1.5}
+      minPolarAngle={Math.max(0.1, polar - 0.42)}
+      maxPolarAngle={Math.min(1.48, polar + 0.3)}
+      onEnd={rememberView}
     />
   );
 }
@@ -1058,6 +1111,8 @@ function SceneContents({
   const theme = BOARD_THEMES[boardSkin];
   // Le plateau pivote d'un demi-tour pour les couleurs du fond : leur base passe en bas.
   const boardRotation = viewColor === 1 || viewColor === 2 ? Math.PI : 0;
+  // Une vue enregistrée par joueur (couleur de base) ; « free » pour la vue neutre.
+  const viewKey = viewColor != null ? `p${viewColor}` : 'free';
 
   const moveAnim = anim?.kind === 'move' ? anim : null;
   // Visage des dés au repos : le lancer en cours, le déplacement, sinon la dernière paire.
@@ -1151,7 +1206,14 @@ function SceneContents({
         </group>
       </Environment>
 
-      <CameraRig preset={preset} recenterNonce={recenterNonce ?? 0} reducedMotion={reducedMotion} />
+      <CameraRig
+        preset={preset}
+        recenterNonce={recenterNonce ?? 0}
+        reducedMotion={reducedMotion}
+        viewKey={viewKey}
+        rotation={boardRotation}
+        topView={topView}
+      />
       <FpsProbe onSample={onFps} />
 
       <ShakeGroup anim={anim} reducedMotion={reducedMotion}>
