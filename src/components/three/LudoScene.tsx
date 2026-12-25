@@ -838,7 +838,8 @@ function solveFraming(opts: {
   const { W, H, topInset, bottomInset, topView } = opts;
   const aspect = W / Math.max(1, H);
   const portrait = aspect < 0.85;
-  const fovDeg = topView ? 30 : portrait ? 70 : 66;
+  // Objectif large : on voit le plateau de plus haut (plus lisible) sans écraser le paysage.
+  const fovDeg = topView ? 30 : portrait ? 86 : 82;
   const fov = THREE.MathUtils.degToRad(fovDeg);
   const tanHalf = Math.tan(fov / 2);
   const gap = Math.max(5, Math.min(W, H) * 0.012);
@@ -855,13 +856,12 @@ function solveFraming(opts: {
     maxH = Math.max(60, safeBottom - safeTop);
     alignY = (safeTop + safeBottom) / 2;
   } else {
-    // Ligne d'horizon : dans la bande de paysage au-dessus du plateau (paysage),
-    // juste sous le HUD (portrait, où le plateau est limité par la largeur).
-    const band = portrait ? H * 0.16 : Math.min(Math.max(H * 0.09, 40), 90);
-    const horizonPx = portrait ? safeTop + H * 0.035 : safeTop + band * 0.45;
+    // Ligne d'horizon juste sous le HUD : le soleil et le rivage restent visibles,
+    // et la caméra prend de la hauteur pour mieux voir le plateau.
+    const horizonPx = safeTop + Math.max(6, H * 0.024);
     const ndcH = Math.max(0.12, 1 - (2 * horizonPx) / H);
     delta = Math.atan(ndcH * tanHalf);
-    maxH = portrait ? Math.max(60, (safeBottom - safeTop) * 0.55) : Math.max(40, safeBottom - (safeTop + band));
+    maxH = Math.max(40, safeBottom - (horizonPx + Math.max(6, H * 0.024)));
     alignY = safeBottom;
   }
 
