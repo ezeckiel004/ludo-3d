@@ -84,6 +84,19 @@ const DIFFICULTY_LABELS: Record<BotDifficulty, string> = {
   hard: 'Difficile',
 };
 
+/** Identifiant du camp : l'équipe en règles africaines à 2 joueurs, sinon la couleur. */
+function sideKeyOf(state: GameState, color: Color): number {
+  const player = state.players.find((p) => p.color === color);
+  return player?.team ?? color;
+}
+
+/** Le camp de `color` est-il joué par un bot ? */
+function sideIsBot(state: GameState, color: Color, allBots: boolean, control: Color | null): boolean {
+  if (allBots) return true;
+  if (control !== null) return sideKeyOf(state, color) !== sideKeyOf(state, control);
+  return state.players.find((p) => p.color === color)?.isBot ?? false;
+}
+
 export function LocalGame({ mode }: { mode: LocalGameMode }) {
   const router = useRouter();
   const reducedMotion = useReducedMotionSetting();
@@ -98,9 +111,19 @@ export function LocalGame({ mode }: { mode: LocalGameMode }) {
 
   const [match, setMatch] = useState<LocalMatch | null>(null);
   const [checked, setChecked] = useState(false);
+  // Mode robot : tous les camps sont joués par des bots, l'utilisateur regarde.
+  const [robotAll, setRobotAll] = useState(false);
+  // Camp contrôlé par l'utilisateur (couleur de référence) ; null = humains locaux.
+  const [controlColor, setControlColor] = useState<Color | null>(mode === 'bot' ? 0 : null);
   const matchRef = useRef<LocalMatch | null>(null);
   const stateRef = useRef<GameState>(placeholder);
   const autoTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const robotAllRef = useRef(false);
+  const controlColorRef = useRef<Color | null>(mode === 'bot' ? 0 : null);
+  const rescheduleRef = useRef<() => void>(() => undefined);
+
+  const botNow = (state: GameState, color: Color) =>
+    sideIsBot(state, color, robotAllRef.current, controlColorRef.current);
 
   const clearAuto = useCallback(() => {
     if (autoTimerRef.current) {
@@ -156,16 +179,38 @@ export function LocalGame({ mode }: { mode: LocalGameMode }) {
         }, (reducedMotion ? 220 : AUTO_MOVE_DELAY_MS) + quick);
         return;
       }
-      if (current.isBot) {
+      if (botNow(next, current.color)) {
         scheduleAuto(() => botAct(), 560 + quick);
       }
       return;
     }
 
-    if (current.isBot) {
+    if (botNow(next, current.color)) {
       scheduleAuto(() => botAct(), 620 + quick);
     }
   }
+
+  rescheduleRef.current = () => scheduleForState(stateRef.current);
+
+  /** Active ou coupe le mode robot (visualisateur) puis relance les bots si besoin. */
+  const applyRobotMode = (on: boolean) => {
+    robotAllRef.current = on;
+    setRobotAll(on);
+    clearAuto();
+    sound.play('click');
+    if (!isAnimating && !anim) rescheduleRef.current();
+  };
+
+  /** Prend le contrôle d'un camp : ce camp devient humain, les autres restent aux bots. */
+  const takeControl = (color: Color) => {
+    robotAllRef.current = false;
+    controlColorRef.current = color;
+    setRobotAll(false);
+    setControlColor(color);
+    clearAuto();
+    sound.play('click');
+    if (!isAnimating && !anim) rescheduleRef.current();
+  };
 
   function rollFor(state: GameState): GameState {
     if (state.rules?.mode === 'african') {
@@ -179,7 +224,7 @@ export function LocalGame({ mode }: { mode: LocalGameMode }) {
     const activeMatch = matchRef.current;
     if (!activeMatch || state.phase === 'finished') return;
     const current = currentPlayer(state);
-    if (!current.isBot) return;
+    if (!botNow(state, current.color)) return;
     try {
       if (state.phase === 'roll') {
         const next = rollFor(state);
@@ -205,6 +250,11 @@ export function LocalGame({ mode }: { mode: LocalGameMode }) {
       const nextMatch: LocalMatch = { setup, configs, initial };
       matchRef.current = nextMatch;
       stateRef.current = initial;
+      robotAllRef.current = false;
+      setRobotAll(false);
+      const nextControl: Color | null = setup.mode === 'bot' ? 0 : null;
+      controlColorRef.current = nextControl;
+      setControlColor(nextControl);
       setMatch(nextMatch);
       saveSetup(setup);
       reset(initial);
@@ -227,7 +277,7 @@ export function LocalGame({ mode }: { mode: LocalGameMode }) {
     const state = stateRef.current;
     if (state.phase !== 'roll') return;
     const current = currentPlayer(state);
-    if (current.isBot) return;
+    if (botNow(state, current.color)) return;
     try {
       const next = rollFor(state);
       stateRef.current = next;
@@ -242,7 +292,7 @@ export function LocalGame({ mode }: { mode: LocalGameMode }) {
     const state = stateRef.current;
     if (state.phase !== 'move') return;
     const current = currentPlayer(state);
-    if (current.isBot) return;
+    if (botNow(state, current.color)) return;
     try {
       const result = applyMove(state, current.color, pawnId, moveId);
       stateRef.current = result.state;
@@ -260,22 +310,43 @@ export function LocalGame({ mode }: { mode: LocalGameMode }) {
 
   const activeMatch = match;
   const current = display.phase === 'finished' ? null : display.players[display.turn] ?? null;
-  const humanTurn = current ? !current.isBot : false;
+  const currentIsBot = current ? sideIsBot(display, current.color, robotAll, controlColor) : false;
+  const humanTurn = current ? !currentIsBot : false;
   const interactiveColor: Color | null =
     activeMatch && !anim && !isAnimating && display.phase === 'move' && humanTurn && current ? current.color : null;
   const canRoll = Boolean(activeMatch) && !anim && !isAnimating && display.phase === 'roll' && humanTurn;
 
+  // Camps proposés quand on reprend le contrôle depuis le mode robot (un par équipe en règles africaines à 2 joueurs).
+  const controlOptions = useMemo(() => {
+    const groups = new Map<number, { color: Color; colors: Color[]; name: string }>();
+    for (const p of display.players) {
+      const key = p.team ?? p.color;
+      const group = groups.get(key);
+      if (group) group.colors.push(p.color);
+      else groups.set(key, { color: p.color, colors: [p.color], name: p.name });
+    }
+    return [...groups.values()];
+  }, [display.players]);
+
   const african = activeMatch?.setup.rules.mode === 'african';
   const activeTurnColor = display.players[display.turn]?.color ?? null;
-  // Caméra : vue du joueur (bots : couleur principale 0). En local, elle suit le tour si l'option est active.
-  const viewColor: Color | null = mode === 'bot' ? 0 : cameraFollow ? activeTurnColor : null;
+  // Caméra : vue du camp contrôlé ; en mode robot elle suit le tour ; en local elle suit le tour si l'option est active.
+  const viewColor: Color | null = robotAll
+    ? activeTurnColor
+    : controlColor !== null
+      ? controlColor
+      : cameraFollow
+        ? activeTurnColor
+        : null;
 
   let statusText = '';
   if (activeMatch && display.phase !== 'finished') {
     if (anim?.kind === 'roll') statusText = african ? 'Les dés roulent…' : 'Le dé roule…';
     else if (anim?.kind === 'move') {
       statusText = anim.captures.length > 0 ? 'Capture !' : anim.finished ? 'Pion arrivé !' : 'Le pion avance…';
-    } else if (current?.isBot) {
+    } else if (robotAll) {
+      statusText = 'Mode robot : les bots jouent. Prends le contrôle quand tu veux.';
+    } else if (currentIsBot && current) {
       const legal = display.phase === 'move' ? getLegalMoves(display) : [];
       statusText = display.phase === 'move' && legal.length === 1 ? `${current.name} : coup unique automatique…` : `${current.name} réfléchit…`;
     } else if (display.phase === 'roll') {
@@ -315,10 +386,17 @@ export function LocalGame({ mode }: { mode: LocalGameMode }) {
       players={display.players.map((p) => ({
         color: p.color,
         name: p.name,
-        isBot: p.isBot,
-        isMe: mode === 'bot' && !p.isBot,
+        isBot: sideIsBot(display, p.color, robotAll, controlColor),
+        isMe:
+          !robotAll &&
+          controlColor !== null &&
+          sideKeyOf(display, p.color) === sideKeyOf(display, controlColor),
       }))}
-      meColor={mode === 'bot' ? 0 : null}
+      meColor={robotAll ? null : controlColor}
+      robotMode={robotAll}
+      onToggleRobotMode={applyRobotMode}
+      onTakeControl={takeControl}
+      controlOptions={controlOptions}
       viewColor={viewColor}
       title={`${title} · ${rulesLabel}`}
       subtitle={african ? 'Règles africaines' : mode === 'bot' ? 'Contre l’ordinateur' : 'Partie locale'}

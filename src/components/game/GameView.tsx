@@ -98,6 +98,12 @@ export interface GameViewProps {
   busy?: boolean;
   botControlled?: boolean;
   onResume?: () => void;
+  /** Mode robot (local) : tous les camps sont joués par des bots, l'utilisateur regarde. */
+  robotMode?: boolean;
+  onToggleRobotMode?: (on: boolean) => void;
+  /** Reprendre le contrôle d'un camp depuis le mode robot. */
+  onTakeControl?: (color: Color) => void;
+  controlOptions?: Array<{ color: Color; colors: Color[]; name: string }>;
   onRoll: () => void;
   onLeave: () => void;
   onRematch: () => void;
@@ -178,6 +184,10 @@ export function GameView({
   busy = false,
   botControlled = false,
   onResume,
+  robotMode = false,
+  onToggleRobotMode,
+  onTakeControl,
+  controlOptions,
   onRoll,
   onLeave,
   onRematch,
@@ -202,6 +212,7 @@ export function GameView({
   const [selectedPawn, setSelectedPawn] = useState<number | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [emojiOpen, setEmojiOpen] = useState(false);
+  const [controlOpen, setControlOpen] = useState(false);
   const [ready, setReady] = useState(false);
   const [now, setNow] = useState(() => Date.now());
   const headerRef = useRef<HTMLElement>(null);
@@ -291,7 +302,12 @@ export function GameView({
 
   useEffect(() => {
     setSelectedPawn(null);
+    setControlOpen(false);
   }, [state.nextEventSeq, state.turnNumber, state.phase]);
+
+  useEffect(() => {
+    if (!robotMode) setControlOpen(false);
+  }, [robotMode]);
 
   const handlePawnSelect = useCallback(
     (pawnId: number, moveId?: string) => {
@@ -463,6 +479,22 @@ export function GameView({
                       className="h-4 w-4 accent-[#F5C451]"
                     />
                   </label>
+                  {mode !== 'online' && onToggleRobotMode && (
+                    <label className="flex items-start justify-between gap-2">
+                      <span className="text-ivory/75">
+                        Mode robot
+                        <span className="block text-[0.68rem] leading-snug text-ivory/45">
+                          Les bots jouent tous les pions. Tu regardes, puis tu reprends la main.
+                        </span>
+                      </span>
+                      <input
+                        type="checkbox"
+                        checked={robotMode}
+                        onChange={(e) => onToggleRobotMode(e.target.checked)}
+                        className="mt-0.5 h-4 w-4 shrink-0 accent-[#F5C451]"
+                      />
+                    </label>
+                  )}
                   <p className="text-[0.68rem] leading-relaxed text-ivory/40">
                     Déplace la caméra avec la souris ou deux doigts sur le plateau : ta vue est gardée pour ce joueur, au tour suivant comme à la prochaine partie.
                   </p>
@@ -668,7 +700,62 @@ export function GameView({
                   )}
                 </div>
               )}
-              {botControlled && onResume ? (
+              {robotMode && onTakeControl ? (
+                <div className="relative shrink-0">
+                  <button
+                    type="button"
+                    className="btn btn-gold shrink-0"
+                    onClick={() => {
+                      setControlOpen((v) => !v);
+                      sound.play('click');
+                    }}
+                    aria-expanded={controlOpen}
+                  >
+                    <Bot className="h-4 w-4" /> Prendre le contrôle
+                  </button>
+                  {controlOpen && (
+                    <div className="glass-deep absolute bottom-full right-0 z-40 mb-2 w-64 rounded-2xl p-2 text-sm">
+                      <p className="px-2 py-1 text-[0.62rem] font-bold uppercase tracking-[0.16em] text-gold/80">
+                        Quel camp jouer ?
+                      </p>
+                      <div className="space-y-1">
+                        {(controlOptions && controlOptions.length > 0
+                          ? controlOptions
+                          : players.map((p) => ({ color: p.color, colors: [p.color], name: p.name }))
+                        ).map((option) => (
+                          <button
+                            key={option.color}
+                            type="button"
+                            className="flex w-full items-center gap-2 rounded-xl px-2 py-2 text-left text-xs font-bold text-ivory/85 transition hover:bg-gold/15 active:scale-[0.98]"
+                            onClick={() => {
+                              onTakeControl(option.color);
+                              setControlOpen(false);
+                            }}
+                          >
+                            <span className="flex shrink-0 items-center gap-0.5" aria-hidden>
+                              {option.colors.map((c) => (
+                                <span
+                                  key={c}
+                                  className="color-dot"
+                                  style={{ background: COLOR_HEX[c], width: '1.1rem', height: '1.1rem', fontSize: '0.5rem' }}
+                                >
+                                  {COLOR_SYMBOLS[c]}
+                                </span>
+                              ))}
+                            </span>
+                            <span className="min-w-0 flex-1 truncate">
+                              {option.name}
+                              <span className="block text-[0.6rem] font-normal text-ivory/45">
+                                {option.colors.map((c) => COLOR_NAMES[c]).join(' + ')}
+                              </span>
+                            </span>
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              ) : botControlled && onResume ? (
                 <button type="button" className="btn btn-gold shrink-0" onClick={onResume}>
                   <Bot className="h-4 w-4" /> Reprendre ma place
                 </button>
