@@ -48,9 +48,23 @@ export function isAfrican(state: GameState): boolean {
   return state.rules?.mode === 'african';
 }
 
-/** Progression signée d'un pion sur la piste : négative = cases derrière sa case de départ. */
+/**
+ * Progression d'un pion sur son propre parcours pour une case située `k` cases derrière
+ * sa case de départ. La piste étant circulaire, cette case correspond à la fin du
+ * parcours (juste avant le couloir final) : 0..50, ou -1 pour la case juste avant le départ
+ * (qui ne fait pas partie du parcours).
+ */
+export function progressBehindStart(k: number): number {
+  const r = ((k % TRACK_LENGTH) + TRACK_LENGTH) % TRACK_LENGTH;
+  if (r === 0) return 0;
+  if (r === 1) return -1;
+  return TRACK_LENGTH - r;
+}
+
+/** Progression d'un pion sur son parcours : 0..50, 51..55 couloir, 56 arrivée, -1 base ou case avant le départ. */
 export function pawnProgress(pawn: PawnState): number {
-  return pawn.behind != null && pawn.behind > 0 ? -pawn.behind : pawn.pos;
+  if (pawn.behind != null && pawn.behind > 0) return progressBehindStart(pawn.behind);
+  return pawn.pos;
 }
 
 /** Case de la piste commune pour une progression signée (négative = derrière le départ). */
@@ -359,7 +373,7 @@ function africanMovesForPawn(state: GameState, player: PlayerState, pawn: PawnSt
   // il ne peut plus être choisi pour le dé restant (un autre pion doit jouer ce dé).
   if (state.singleDiePawn != null && pawn.id === state.singleDiePawn) return moves;
 
-  const behind = pawn.behind != null && pawn.behind > 0 ? pawn.behind : 0;
+  const progress = pawnProgress(pawn);
 
   for (const opt of options) {
     const steps = opt.total;
@@ -411,7 +425,7 @@ function africanMovesForPawn(state: GameState, player: PlayerState, pawn: PawnSt
     }
 
     // 2) Pion dans son propre couloir final : avance exacte, jamais de recul.
-    if (behind === 0 && pawn.pos >= HOME_LANE_START && pawn.pos < FINISH_POSITION) {
+    if (pawn.pos >= HOME_LANE_START && pawn.pos < FINISH_POSITION) {
       const to = pawn.pos + steps;
       if (to > FINISH_POSITION) continue;
       const path: number[] = [];
@@ -435,9 +449,8 @@ function africanMovesForPawn(state: GameState, player: PlayerState, pawn: PawnSt
       continue;
     }
 
-    // 3) Pion sur la piste commune. Progression signée : négative = cases derrière
-    //    la case de départ (après une capture rapide), 0..50 = piste normale.
-    const progress = behind > 0 ? -behind : pawn.pos;
+    // 3) Pion sur la piste commune (0..50), y compris après une capture rapide derrière
+    //    sa case de départ : la case de capture est alors une case de fin de parcours.
     const trackPathBlocked = (from: number, to: number): boolean => {
       for (let p = from; p <= to; p += 1) {
         if (hasBarrage(state, player, globalCellAt(color, p))) return true;
@@ -510,8 +523,9 @@ function africanMovesForPawn(state: GameState, player: PlayerState, pawn: PawnSt
     // 3c) Capture par derrière : recul d'une valeur de dé (ou de la somme), uniquement
     //     pour capturer un pion adverse placé exactement derrière. Possible depuis
     //     n'importe quelle case de la piste. Si le recul franchit la case de départ,
-    //     le pion reste sur la case de capture (derrière son départ) puis reprend
-    //     son parcours normal. La capture est facultative.
+    //     le pion reste sur la case de capture : comme la piste est circulaire, cette
+    //     case est proche de la fin de son parcours, et le pion rentre donc dans son
+    //     couloir final dès que ses dés le lui permettent. La capture est facultative.
     const backTo = progress - steps;
     let blockedBack = false;
     for (let p = backTo; p < progress; p += 1) {
@@ -523,14 +537,17 @@ function africanMovesForPawn(state: GameState, player: PlayerState, pawn: PawnSt
     if (!blockedBack) {
       const captures = getCapturesAt(state, player, backTo, color, null);
       if (captures.length > 0) {
+        // Case d'arrivée : derrière le départ, c'est une case de fin de parcours (0..50),
+        // sauf la case juste avant le départ qui reste hors parcours (-1).
+        const to = backTo >= 0 ? backTo : progressBehindStart(-backTo);
         const path: number[] = [];
         for (let p = progress; p >= backTo; p -= 1) path.push(p);
         moves.push({
-          id: africanMoveId('move', pawn.id, opt.mask, true, null, backTo),
+          id: africanMoveId('move', pawn.id, opt.mask, true, null, to),
           color,
           pawnId: pawn.id,
           from: progress,
-          to: backTo,
+          to,
           path,
           captures,
           finished: false,
@@ -846,8 +863,8 @@ function applyAfricanMove(previous: GameState, move: LegalMove): MoveResult {
     pawn.pos = -1;
     pawn.behind = null;
   } else if (move.to < 0) {
-    // Capture rapide : le pion reste sur la case derrière son départ et reprend
-    // ensuite son parcours normal.
+    // Case juste avant le départ (hors parcours) : le pion y reste (behind = 1) et
+    // reprend son parcours normal depuis la case de départ.
     pawn.pos = 0;
     pawn.behind = -move.to;
   } else {

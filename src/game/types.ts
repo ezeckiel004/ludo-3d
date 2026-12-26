@@ -23,8 +23,9 @@ export interface PawnState {
   lane?: Color | null;
   /**
    * Règles africaines : nombre de cases derrière sa case de départ où le pion
-   * se trouve après une capture par derrière. `pos` vaut alors 0 ; le pion
-   * reprend ensuite son parcours normal depuis cette case jusqu'à l'arrivée.
+   * se trouve (case juste avant le départ, hors parcours). `pos` vaut alors 0.
+   * Les autres cases derrière le départ sont des cases de fin de parcours :
+   * le pion y est stocké directement avec `pos` (0..50) et `behind` vide.
    */
   behind?: number | null;
   /**

@@ -297,7 +297,7 @@ describe('capture rapide par derrière depuis la sortie', () => {
     expect(quick).toBeTruthy();
     expect(quick.backward).toBe(true);
     expect(quick.from).toBe(0);
-    expect(quick.to).toBe(-4);
+    expect(quick.to).toBe(48); // case 48 = fin du parcours rouge (4 cases avant le couloir)
     expect(quick.finished).toBe(false);
     expect(quick.captures).toEqual([{ color: 1, pawnId: 0 }]);
     expect(quick.path).toEqual([0, -1, -2, -3, -4]);
@@ -308,8 +308,8 @@ describe('capture rapide par derrière depuis la sortie', () => {
     const quick = getLegalMoves(state).find((m) => m.quickCapture)!;
     state = applyMove(state, 0, 0, quick.id).state;
     const capturer = state.players[0]!.pawns[0]!;
-    expect(capturer.pos).toBe(0);
-    expect(capturer.behind).toBe(4);
+    expect(capturer.pos).toBe(48);
+    expect(capturer.behind).toBeNull();
     // Deux pions rouges étaient déjà à l'arrivée : le troisième n'y va pas.
     expect(state.players[0]!.pawnsFinished).toBe(2);
     expect(state.players[0]!.captures).toBe(1);
@@ -321,34 +321,35 @@ describe('capture rapide par derrière depuis la sortie', () => {
     expect(state.phase).toBe('roll');
   });
 
-  it('depuis la case de capture, le pion reprend son parcours normal vers son couloir', () => {
+  it('depuis la case de capture, le pion rentre dans son couloir final au lieu de refaire un tour', () => {
     let state = quickSetup(6, 4);
     state = applyMove(state, 0, 0, getLegalMoves(state).find((m) => m.quickCapture)!.id).state;
     state = withTurn(state, 0);
     state = roll(state, 3, 2); // seul pion jouable : la somme 5 s'applique
     const moves = getLegalMoves(state);
     expect(moves).toHaveLength(1);
-    expect(moves[0]!.to).toBe(1);
-    expect(moves[0]!.path).toEqual([-4, -3, -2, -1, 0, 1]);
+    // 48 + 5 = 53 : la case 48 est la fin du parcours, le pion entre dans le couloir (51..55).
+    expect(moves[0]!.to).toBe(53);
+    expect(moves[0]!.path).toEqual([48, 49, 50, 51, 52, 53]);
     state = applyMove(state, 0, 0, moves[0]!.id).state;
     const pawn = state.players[0]!.pawns[0]!;
-    expect(pawn.pos).toBe(1);
+    expect(pawn.pos).toBe(53);
     expect(pawn.behind).toBeNull();
     expect(state.players[0]!.pawnsFinished).toBe(2);
   });
 
-  it('le pion peut aussi s’arrêter sur une case encore derrière le départ', () => {
+  it('le pion peut aussi s’arrêter sur la case juste avant son couloir final', () => {
     let state = quickSetup(6, 4);
     state = applyMove(state, 0, 0, getLegalMoves(state).find((m) => m.quickCapture)!.id).state;
     state = withTurn(state, 0);
-    state = roll(state, 1, 1); // somme 2 : -4 + 2 = -2
+    state = roll(state, 1, 1); // somme 2 : 48 + 2 = 50
     const moves = getLegalMoves(state);
     expect(moves).toHaveLength(1);
-    expect(moves[0]!.to).toBe(-2);
+    expect(moves[0]!.to).toBe(50);
     state = applyMove(state, 0, 0, moves[0]!.id).state;
     const pawn = state.players[0]!.pawns[0]!;
-    expect(pawn.pos).toBe(0);
-    expect(pawn.behind).toBe(2);
+    expect(pawn.pos).toBe(50);
+    expect(pawn.behind).toBeNull();
   });
 
   it('la capture est facultative : on peut avancer à la place', () => {
@@ -367,7 +368,7 @@ describe('capture rapide par derrière depuis la sortie', () => {
     expect(state.diceValues).toEqual([4]);
     const quick = getLegalMoves(state).find((m) => m.quickCapture)!;
     expect(quick).toBeTruthy();
-    expect(quick.to).toBe(-4);
+    expect(quick.to).toBe(48);
     expect(quick.finished).toBe(false);
     expect(quick.captures).toEqual([{ color: 1, pawnId: 0 }]);
   });
@@ -380,10 +381,11 @@ describe('capture rapide par derrière depuis la sortie', () => {
     expect(state.diceValues).toEqual([3]);
     const quick = getLegalMoves(state).find((m) => m.quickCapture)!;
     expect(quick).toBeTruthy();
+    expect(quick.to).toBe(49);
     expect(quick.path).toEqual([0, -1, -2, -3]);
     state = applyMove(state, 0, 0, quick.id).state;
-    expect(state.players[0]!.pawns[0]!.pos).toBe(0);
-    expect(state.players[0]!.pawns[0]!.behind).toBe(3);
+    expect(state.players[0]!.pawns[0]!.pos).toBe(49);
+    expect(state.players[0]!.pawns[0]!.behind).toBeNull();
     expect(state.players[1]!.pawns[0]!.pos).toBe(-1);
   });
 
@@ -396,13 +398,13 @@ describe('capture rapide par derrière depuis la sortie', () => {
     const quick = findMove(state, 0, (m) => m.quickCapture === true && m.diceMask === 2)!;
     expect(quick).toBeTruthy();
     expect(quick.from).toBe(0);
-    expect(quick.to).toBe(-4);
+    expect(quick.to).toBe(48);
     expect(quick.captures).toEqual([{ color: 1, pawnId: 0 }]);
     // Avancer reste possible : la capture est facultative.
     expect(findMove(state, 0, (m) => !m.backward && m.to === 4)).toBeTruthy();
     state = applyMove(state, 0, 0, quick.id).state;
-    expect(state.players[0]!.pawns[0]!.pos).toBe(0);
-    expect(state.players[0]!.pawns[0]!.behind).toBe(4);
+    expect(state.players[0]!.pawns[0]!.pos).toBe(48);
+    expect(state.players[0]!.pawns[0]!.behind).toBeNull();
     expect(state.players[1]!.pawns[0]!.pos).toBe(-1);
     // Le 6 restant se joue avec l'autre pion (10 -> 16), jamais avec celui qui a capturé.
     expect(state.diceValues).toEqual([6]);
@@ -439,7 +441,7 @@ describe('capture rapide par derrière depuis la sortie', () => {
     const quick = getLegalMoves(state).find((m) => m.quickCapture)!;
     expect(quick).toBeTruthy();
     expect(quick.diceMask).toBe(3);
-    expect(quick.to).toBe(-5);
+    expect(quick.to).toBe(47);
     expect(quick.captures).toEqual([{ color: 1, pawnId: 0 }]);
   });
 
@@ -821,37 +823,83 @@ describe('règle 8 — capture par derrière, partout sur la piste', () => {
 
   it('capture par derrière possible depuis n’importe quelle case, même en passant derrière son départ', () => {
     // Rouge en progression 2 (case 2). Vert en progression 37 (case 50), soit 2 cases derrière
-    // le départ rouge. Un recul de 4 franchit le départ et laisse le rouge en case 50 (derrière = 2).
+    // le départ rouge. Un recul de 4 franchit le départ et laisse le rouge sur la case 50,
+    // qui est une case de fin de parcours rouge (juste avant son couloir final).
     let state = game();
     state = place(state, 0, [2, 20, 56, 56]);
     state = place(state, 1, [37, -1, -1, -1]); // case 50
     state = roll(state, 1, 3); // recul possible avec le 4 (somme) ; le 1 et le 3 ne donnent rien
     const back = findMove(state, 0, (m) => m.backward && m.diceMask === 3)!;
     expect(back).toBeTruthy();
-    expect(back.to).toBe(-2);
+    expect(back.to).toBe(50);
     expect(back.quickCapture).toBe(true);
     expect(back.captures).toEqual([{ color: 1, pawnId: 0 }]);
     expect(back.path).toEqual([2, 1, 0, -1, -2]);
     state = applyMove(state, 0, 0, back.id).state;
     const capturer = state.players[0]!.pawns[0]!;
-    expect(capturer.pos).toBe(0);
-    expect(capturer.behind).toBe(2);
+    expect(capturer.pos).toBe(50);
+    expect(capturer.behind).toBeNull();
     expect(state.players[1]!.pawns[0]!.pos).toBe(-1);
     expect(state.players[1]!.pawns[0]!.capturedBy).toBe(0);
   });
 
-  it('un pion déjà derrière son départ peut encore reculer pour capturer', () => {
+  it('après une capture rapide derrière son départ, le pion entre dans son couloir au lieu de refaire un tour', () => {
+    let state = game();
+    state = place(state, 0, [2, 56, 56, 56]);
+    state = place(state, 1, [37, -1, -1, -1]); // case 50
+    state = roll(state, 1, 3);
+    state = applyMove(state, 0, 0, findMove(state, 0, (m) => m.backward && m.diceMask === 3)!.id).state;
+    expect(state.players[0]!.pawns[0]!.pos).toBe(50);
+    state = withTurn(state, 0);
+    state = roll(state, 1, 1);
+    const moves = getLegalMoves(state);
+    expect(moves).toHaveLength(1);
+    expect(moves[0]!.to).toBe(52); // 50 + 2 : dans le couloir rouge (51..55)
+    expect(moves[0]!.path).toEqual([50, 51, 52]);
+    state = applyMove(state, 0, 0, moves[0]!.id).state;
+    expect(state.players[0]!.pawns[0]!.pos).toBe(52);
+    expect(state.players[0]!.pawns[0]!.behind).toBeNull();
+  });
+
+  it('un recul d’une seule case derrière le départ laisse le pion sur la case juste avant son départ', () => {
+    // Rouge en case de départ (progression 0). Vert en case 51 (1 case derrière le départ rouge).
+    let state = game();
+    state = place(state, 0, [0, 10, 56, 56]);
+    state = place(state, 1, [38, -1, -1, -1]); // (13 + 38) % 52 = 51
+    state = roll(state, 1, 2);
+    const quick = findMove(state, 0, (m) => m.quickCapture === true && m.diceMask === 1)!;
+    expect(quick).toBeTruthy();
+    expect(quick.to).toBe(-1);
+    expect(quick.captures).toEqual([{ color: 1, pawnId: 0 }]);
+    state = applyMove(state, 0, 0, quick.id).state;
+    const capturer = state.players[0]!.pawns[0]!;
+    expect(capturer.pos).toBe(0);
+    expect(capturer.behind).toBe(1);
+    // Depuis cette case hors parcours, le pion repart par sa case de départ.
+    state = withTurn(state, 0);
+    state = roll(state, 2, 2);
+    const forward = findMove(state, 0, (m) => !m.backward && m.diceMask === 3)!;
+    expect(forward).toBeTruthy();
+    expect(forward.to).toBe(3);
+    expect(forward.path).toEqual([-1, 0, 1, 2, 3]);
+    state = applyMove(state, 0, 0, forward.id).state;
+    expect(state.players[0]!.pawns[0]!.pos).toBe(3);
+    expect(state.players[0]!.pawns[0]!.behind).toBeNull();
+  });
+
+  it('un pion en fin de parcours peut encore reculer pour capturer', () => {
     let state = game();
     state = place(state, 0, [0, 20, 56, 56]);
-    state.players[0]!.pawns[0]!.behind = 3; // rouge en case 49
+    state.players[0]!.pawns[0]!.behind = 3; // rouge en case 49 (fin de parcours)
     state = place(state, 1, [35, -1, -1, -1]); // vert en case 48, une case derrière le rouge (49)
     state = roll(state, 2, 1); // recul de 1 (un dé) ; le 2 mène en case 47 (vide)
     const back = findMove(state, 0, (m) => m.backward && m.diceMask === 2)!;
     expect(back).toBeTruthy();
-    expect(back.to).toBe(-4);
+    expect(back.to).toBe(48);
     expect(back.captures).toEqual([{ color: 1, pawnId: 0 }]);
     state = applyMove(state, 0, 0, back.id).state;
-    expect(state.players[0]!.pawns[0]!.behind).toBe(4);
+    expect(state.players[0]!.pawns[0]!.pos).toBe(48);
+    expect(state.players[0]!.pawns[0]!.behind).toBeNull();
     expect(state.players[1]!.pawns[0]!.pos).toBe(-1);
     expect(state.players[1]!.pawns[0]!.capturedBy).toBe(0);
   });

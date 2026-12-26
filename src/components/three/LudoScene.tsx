@@ -421,7 +421,7 @@ function PawnLayer({
 
   const previewMove =
     canInteract && previewPawn !== null
-      ? legalMoves.find((m) => m.pawnId === previewPawn && m.laneTarget == null && !m.backward)
+      ? legalMoves.find((m) => m.pawnId === previewPawn && m.laneTarget == null && !m.backward && !m.recovered)
       : undefined;
   const previewWorld = previewMove
     ? previewMove.to === 56

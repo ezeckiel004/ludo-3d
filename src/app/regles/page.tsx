@@ -70,7 +70,7 @@ const AFRICAN_RULES: Array<{ n: number; title: string; text: string; icon?: Reac
   {
     n: 8,
     title: 'Capture par derrière',
-    text: 'Un pion peut reculer d’une valeur d’un dé, ou de la somme des deux, uniquement pour capturer un pion adverse. C’est possible depuis n’importe quelle case de la piste, y compris au-delà de sa propre case de départ : le pion s’arrête alors sur la case de capture, derrière son départ, puis reprend son parcours normal. La capture par derrière reste un choix : on peut toujours avancer à la place. Sur le plateau, une flèche signale un pion qui peut reculer pour capturer.',
+    text: 'Un pion peut reculer d’une valeur d’un dé, ou de la somme des deux, uniquement pour capturer un pion adverse. C’est possible depuis n’importe quelle case de la piste, y compris au-delà de sa propre case de départ : le pion s’arrête alors sur la case de capture, derrière son départ. La piste étant circulaire, cette case est proche de la fin de son parcours : le pion rentre donc dans son couloir final dès que ses dés le lui permettent (c’est un raccourci vers l’arrivée). Seule la case juste avant son départ (recul d’une seule case) le renvoie sur sa case de départ. La capture par derrière reste un choix : on peut toujours avancer à la place. Sur le plateau, une flèche signale un pion qui peut reculer pour capturer.',
     icon: <Undo2 className="h-4 w-4" />,
   },
   {
@@ -87,7 +87,7 @@ const AFRICAN_RULES: Array<{ n: number; title: string; text: string; icon?: Reac
   {
     n: 11,
     title: 'Capture sans arrivée',
-    text: 'Une capture ordinaire, par l’avant ou par l’arrière, ne fait pas arriver le pion à la maison : il s’arrête sur la case de capture et continue son parcours normalement. Capture rapide : un pion peut aussi reculer de la valeur d’un dé, ou de la somme des deux, pour capturer un adversaire placé derrière sa case de départ. Le pion adverse est retenu dans la base du captureur ; le pion qui a capturé reste sur la case de capture, derrière son départ, puis reprend son parcours normal depuis cette case jusqu’à l’arrivée. La capture est facultative : on peut avancer à la place. Les deux choix sont affichés dans « Coups possibles ».',
+    text: 'Une capture ordinaire, par l’avant ou par l’arrière, ne fait pas arriver le pion à la maison : il s’arrête sur la case de capture et continue son parcours normalement. Capture rapide : un pion peut aussi reculer de la valeur d’un dé, ou de la somme des deux, pour capturer un adversaire placé derrière sa case de départ. Le pion adverse est retenu dans la base du captureur ; le pion qui a capturé reste sur la case de capture, derrière son départ, puis continue son parcours depuis cette case jusqu’à l’arrivée : comme cette case est en fin de parcours, il entre dans son couloir final dès que ses dés le permettent. La capture est facultative : on peut avancer à la place. Les deux choix sont affichés dans « Coups possibles ».',
     icon: <Undo2 className="h-4 w-4" />,
   },
   {
