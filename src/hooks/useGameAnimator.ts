@@ -116,6 +116,7 @@ export function useGameAnimator(options: AnimatorOptions): AnimatorApi {
         captures: moveEvent.captures.map((c) => ({ ...c })),
         finished: moveEvent.finished,
         entered: moveEvent.entered,
+        capturedFrom: moveEvent.capturedFrom ?? null,
         start,
         stepDuration,
         landingAt,

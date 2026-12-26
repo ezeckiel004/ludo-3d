@@ -50,15 +50,40 @@ function finishWorld(color: Color, pawnId: number): World2 {
 /** Positions au repos de tous les pions, avec empilement sur les cases communes. */
 function computeStaticPositions(state: GameState): Map<string, { x: number; y: number; z: number }> {
   const result = new Map<string, { x: number; y: number; z: number }>();
+  // Bases : pions de la couleur + pions capturés retenus par cette couleur.
+  const usedBaseSlots = new Map<Color, Set<number>>();
+  for (const player of state.players) {
+    for (const pawn of player.pawns) {
+      if (pawn.pos !== -1 || pawn.capturedBy != null) continue;
+      const used = usedBaseSlots.get(player.color) ?? new Set<number>();
+      used.add(pawn.id % 4);
+      usedBaseSlots.set(player.color, used);
+    }
+  }
   for (const player of state.players) {
     const groups = new Map<string, Array<{ pawnId: number; pos: number; lane: Color | null; behind: number; order: number }>>();
     for (const pawn of player.pawns) {
+      const key = `${player.color}:${pawn.id}`;
       if (pawn.pos === -1) {
-        const [x, z] = baseSlot(player.color, pawn.id);
-        result.set(`${player.color}:${pawn.id}`, { x, y: BASE_Y, z });
+        const captor = pawn.capturedBy ?? null;
+        const baseColor = captor ?? player.color;
+        let slotId = pawn.id % 4;
+        if (captor != null) {
+          const used = usedBaseSlots.get(captor) ?? new Set<number>();
+          for (let candidate = 0; candidate < 4; candidate += 1) {
+            if (!used.has(candidate)) {
+              slotId = candidate;
+              used.add(candidate);
+              usedBaseSlots.set(captor, used);
+              break;
+            }
+          }
+        }
+        const [x, z] = baseSlot(baseColor, slotId);
+        result.set(key, { x, y: BASE_Y, z });
       } else if (pawn.pos === 56) {
         const [x, z] = finishWorld(player.color, pawn.id);
-        result.set(`${player.color}:${pawn.id}`, { x, y: FINISH_Y, z });
+        result.set(key, { x, y: FINISH_Y, z });
       } else {
         const lane = pawn.lane ?? null;
         const behind = pawn.behind != null && pawn.behind > 0 ? pawn.behind : 0;
@@ -155,9 +180,9 @@ function StaticPawn({ color, pawnId, skin, playable, reducedMotion, onSelect, on
   );
 }
 
-function movePoint(color: Color, pos: number, pawnId: number, lane?: Color | null): [number, number, number] {
+function movePoint(color: Color, pos: number, pawnId: number, lane?: Color | null, capturedFrom?: Color | null): [number, number, number] {
   if (pos === BASE_PATH_POSITION) {
-    const [x, z] = baseSlot(color, pawnId);
+    const [x, z] = baseSlot(capturedFrom ?? color, pawnId);
     return [x, BASE_Y, z];
   }
   if (pos === 56) {
@@ -181,7 +206,7 @@ function movePoint(color: Color, pos: number, pawnId: number, lane?: Color | nul
 function MovingPawn({ anim, skin, reducedMotion }: { anim: MoveAnim; skin: PionSkin; reducedMotion: boolean }) {
   const ref = useRef<THREE.Group>(null);
   const points = useMemo(
-    () => anim.path.map((pos) => movePoint(anim.color, pos, anim.pawnId, anim.lane ?? null)),
+    () => anim.path.map((pos) => movePoint(anim.color, pos, anim.pawnId, anim.lane ?? null, anim.capturedFrom ?? null)),
     [anim],
   );
 
@@ -260,9 +285,10 @@ function CapturedPawn({
 }) {
   const ref = useRef<THREE.Group>(null);
   const home = useMemo(() => {
-    const [x, z] = baseSlot(color, pawnId);
+    // Le pion capturé est retenu dans la base du captureur (anim.color).
+    const [x, z] = baseSlot(anim.color, pawnId);
     return { x, y: BASE_Y, z };
-  }, [color, pawnId]);
+  }, [anim.color, pawnId]);
 
   useFrame(() => {
     const group = ref.current;

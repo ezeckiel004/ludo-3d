@@ -190,11 +190,6 @@ function hasBarrage(state: GameState, mover: PlayerState, cell: number): boolean
   return false;
 }
 
-/** Case de la piste commune située `steps` cases derrière la case de départ de `color`. */
-function trackCellBehindStart(color: Color, steps: number): number {
-  return (((START_OFFSETS[color] - steps) % TRACK_LENGTH) + TRACK_LENGTH) % TRACK_LENGTH;
-}
-
 /** Pions adverses capturables sur une case de la piste commune (règles africaines). */
 function africanTrackCapturesAtCell(state: GameState, mover: PlayerState, cell: number): CaptureRef[] {
   const byColor = new Map<Color, CaptureRef[]>();
@@ -389,6 +384,7 @@ function africanMovesForPawn(state: GameState, player: PlayerState, pawn: PawnSt
         kind: 'move',
         backward: false,
         laneTarget: null,
+        capturedFrom: pawn.capturedBy ?? null,
       });
       continue;
     }
@@ -490,23 +486,30 @@ function africanMovesForPawn(state: GameState, player: PlayerState, pawn: PawnSt
       });
     }
 
-    // 3c) Capture rapide par derrière : un pion posé sur sa case de départ (sorti
-    //     avec un 6, dans ce lancer ou avant) recule de la valeur d'un dé pour
-    //     capturer un adversaire placé exactement derrière le départ. Le pion
-    //     adverse retourne à sa base ; le pion qui a capturé reste sur la case
-    //     de capture (derrière son départ) puis continue son parcours normal.
-    if (behind === 0 && pawn.pos === 0 && opt.values.length === 1) {
-      const cell = trackCellBehindStart(color, steps);
-      const captures = africanTrackCapturesAtCell(state, player, cell);
+    // 3c) Capture par derrière : recul d'une valeur de dé (ou de la somme), uniquement
+    //     pour capturer un pion adverse placé exactement derrière. Possible depuis
+    //     n'importe quelle case de la piste. Si le recul franchit la case de départ,
+    //     le pion reste sur la case de capture (derrière son départ) puis reprend
+    //     son parcours normal. La capture est facultative.
+    const backTo = progress - steps;
+    let blockedBack = false;
+    for (let p = backTo; p < progress; p += 1) {
+      if (hasBarrage(state, player, globalCellAt(color, p))) {
+        blockedBack = true;
+        break;
+      }
+    }
+    if (!blockedBack) {
+      const captures = getCapturesAt(state, player, backTo, color, null);
       if (captures.length > 0) {
-        const path: number[] = [0];
-        for (let p = -1; p >= -steps; p -= 1) path.push(p);
+        const path: number[] = [];
+        for (let p = progress; p >= backTo; p -= 1) path.push(p);
         moves.push({
-          id: africanMoveId('move', pawn.id, opt.mask, true, null, -steps),
+          id: africanMoveId('move', pawn.id, opt.mask, true, null, backTo),
           color,
           pawnId: pawn.id,
-          from: 0,
-          to: -steps,
+          from: progress,
+          to: backTo,
           path,
           captures,
           finished: false,
@@ -515,47 +518,8 @@ function africanMovesForPawn(state: GameState, player: PlayerState, pawn: PawnSt
           kind: 'move',
           backward: true,
           laneTarget: null,
-          quickCapture: true,
+          ...(backTo < 0 ? { quickCapture: true } : {}),
         });
-      }
-    }
-
-    // 3d) Recul d'une valeur de dé (ou de la somme), uniquement pour capturer.
-    //     Le pion ne repasse jamais derrière sa case de départ (progression 0).
-    if (behind === 0) {
-      const backTo = pawn.pos - steps;
-      if (backTo >= 0) {
-        let blocked = false;
-        for (let p = backTo; p < pawn.pos; p += 1) {
-          const cell = globalCell(color, p);
-          if (cell === null || hasBarrage(state, player, cell)) {
-            blocked = true;
-            break;
-          }
-        }
-        if (!blocked) {
-          const captures = getCapturesAt(state, player, backTo, color, null);
-          if (captures.length > 0) {
-            const path: number[] = [];
-            for (let p = pawn.pos; p >= backTo; p -= 1) path.push(p);
-            const to = backTo;
-            moves.push({
-              id: africanMoveId('move', pawn.id, opt.mask, true, null, to),
-              color,
-              pawnId: pawn.id,
-              from: pawn.pos,
-              to,
-              path,
-              captures,
-              finished: false,
-              entered: false,
-              diceMask: opt.mask,
-              kind: 'move',
-              backward: true,
-              laneTarget: null,
-            });
-          }
-        }
       }
     }
   }
@@ -854,6 +818,8 @@ function applyAfricanMove(previous: GameState, move: LegalMove): MoveResult {
   }
 
   pawn.lane = move.laneTarget ?? null;
+  // Un pion récupéré dans la base adverse (avec un 6) redevient libre.
+  if (move.from === -1) pawn.capturedBy = null;
   if (move.to < 0) {
     // Capture rapide : le pion reste sur la case derrière son départ et reprend
     // ensuite son parcours normal.
@@ -872,6 +838,8 @@ function applyAfricanMove(previous: GameState, move: LegalMove): MoveResult {
       victimPawn.pos = -1;
       victimPawn.lane = null;
       victimPawn.behind = null;
+      // Règle 6 : le pion capturé est retenu dans la base du captureur.
+      victimPawn.capturedBy = color;
       victim.pawnsLost += 1;
       mover.captures += 1;
     }
@@ -903,6 +871,7 @@ function applyAfricanMove(previous: GameState, move: LegalMove): MoveResult {
     backward: move.backward,
     lane: move.laneTarget ?? null,
     kind: 'move',
+    capturedFrom: move.capturedFrom ?? null,
   });
   for (const capture of move.captures) {
     pushEvent(state, {

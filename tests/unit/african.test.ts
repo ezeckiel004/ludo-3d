@@ -48,6 +48,7 @@ function place(state: GameState, color: Color, positions: number[], lanes?: Arra
     const pawn = player.pawns[i]!;
     pawn.pos = pos;
     pawn.lane = lanes?.[i] ?? null;
+    pawn.capturedBy = null;
   });
   player.pawnsFinished = player.pawns.filter((p) => p.pos === FINISH_POSITION && p.lane == null).length;
   return next;
@@ -430,12 +431,16 @@ describe('capture rapide par derrière depuis la sortie', () => {
     expect(state.players[0]!.pawns[0]!.behind).toBeNull();
   });
 
-  it('la somme des deux dés ne sert jamais à la capture rapide', () => {
+  it('la capture par derrière accepte aussi la somme des deux dés', () => {
     // Vert en case 47, soit 5 cases derrière le départ rouge ; dés 2 + 3 (somme 5).
     let state = place(game([0, 1]), 0, [0, -1, 56, 56]);
     state = place(state, 1, [34, -1, -1, -1]); // (13 + 34) % 52 = 47
     state = roll(state, 2, 3);
-    expect(getLegalMoves(state).some((m) => m.quickCapture)).toBe(false);
+    const quick = getLegalMoves(state).find((m) => m.quickCapture)!;
+    expect(quick).toBeTruthy();
+    expect(quick.diceMask).toBe(3);
+    expect(quick.to).toBe(-5);
+    expect(quick.captures).toEqual([{ color: 1, pawnId: 0 }]);
   });
 
   it('aucune capture rapide si aucun adversaire n’est exactement derrière le départ', () => {
@@ -636,8 +641,8 @@ describe('règle 5 — double 6 pour rejouer, sans règle des trois 6', () => {
   });
 });
 
-describe('règle 6 — un pion capturé retourne à sa base', () => {
-  it('capture sur la piste : la victime retourne en base et le tour passe', () => {
+describe('règle 6 — un pion capturé est retenu dans la base du captureur', () => {
+  it('capture sur la piste : la victime est retenue dans la base du captureur et le tour passe', () => {
     let state = game();
     state = place(state, 0, [10, 56, 56, 56]);
     state = place(state, 1, [5, -1, -1, -1]); // vert progression 5 = case 18
@@ -646,11 +651,54 @@ describe('règle 6 — un pion capturé retourne à sa base', () => {
     expect(captureMove.captures).toEqual([{ color: 1, pawnId: 0 }]);
     state = applyMove(state, 0, 0, captureMove.id).state;
     expect(state.players[0]!.pawns[0]!.pos).toBe(18);
-    expect(state.players[1]!.pawns[0]!.pos).toBe(-1);
+    const victim = state.players[1]!.pawns[0]!;
+    expect(victim.pos).toBe(-1);
+    expect(victim.capturedBy).toBe(0); // retenu chez le rouge, pas dans sa propre base
+    expect(victim.lane).toBeNull();
+    expect(victim.behind).toBeNull();
     expect(state.players[0]!.captures).toBe(1);
     expect(state.players[1]!.pawnsLost).toBe(1);
     expect(state.events.some((e) => e.type === 'capture')).toBe(true);
     expect(state.turn).toBe(1); // pas de bonus de capture en règles africaines
+  });
+
+  it('sans 6, le pion retenu ne peut pas être récupéré ; avec un 6 il sort sur sa propre case de départ', () => {
+    let state = game();
+    state = place(state, 0, [10, 56, 56, 56]);
+    state = place(state, 1, [5, -1, -1, -1]);
+    state = roll(state, 5, 3);
+    state = applyMove(state, 0, 0, findMove(state, 0, (m) => !m.backward && m.to === 18)!.id).state;
+    state = withTurn(state, 1);
+
+    // Lancer sans 6 : le pion retenu ne bouge pas.
+    const noSix = roll(state, 3, 2);
+    expect(noSix.events.some((e) => e.type === 'no_move')).toBe(true);
+    expect(noSix.players[1]!.pawns[0]!.pos).toBe(-1);
+
+    // Lancer avec un 6 : le pion retenu sort sur sa case de départ (progression 0).
+    let withSix = roll(state, 6, 2);
+    const release = getLegalMoves(withSix).find((m) => m.pawnId === 0);
+    expect(release).toBeTruthy();
+    expect(release!.entered).toBe(true);
+    expect(release!.capturedFrom).toBe(0);
+    expect(release!.to).toBe(0);
+    expect(release!.captures).toEqual([]);
+    withSix = applyMove(withSix, 1, 0, release!.id).state;
+    const freed = withSix.players[1]!.pawns[0]!;
+    expect(freed.pos).toBe(0);
+    expect(freed.capturedBy).toBeNull();
+    expect(withSix.players[1]!.pawnsFinished).toBe(0);
+  });
+
+  it('la somme 6 sans dé à 6 ne récupère pas un pion retenu', () => {
+    let state = game();
+    state = place(state, 0, [10, 56, 56, 56]);
+    state = place(state, 1, [5, -1, -1, -1]);
+    state = roll(state, 5, 3);
+    state = applyMove(state, 0, 0, findMove(state, 0, (m) => !m.backward && m.to === 18)!.id).state;
+    state = withTurn(state, 1);
+    const sumSix = roll(state, 4, 2);
+    expect(getLegalMoves(sumSix).some((m) => m.pawnId === 0)).toBe(false);
   });
 });
 
@@ -698,7 +746,7 @@ describe('règle 7 — capture partout, y compris sur les cases sûres', () => {
   });
 });
 
-describe('règle 8 — capture par derrière, jamais derrière la case de départ', () => {
+describe('règle 8 — capture par derrière, partout sur la piste', () => {
   it('recul d’une valeur de dé uniquement pour capturer', () => {
     let state = game();
     state = place(state, 0, [10, 20, 56, 56]);
@@ -747,14 +795,41 @@ describe('règle 8 — capture par derrière, jamais derrière la case de dépar
     expect(getLegalMoves(state).some((m) => m.backward)).toBe(false);
   });
 
-  it('ne repasse jamais derrière sa case de départ (pas de recul qui boucle)', () => {
+  it('capture par derrière possible depuis n’importe quelle case, même en passant derrière son départ', () => {
+    // Rouge en progression 2 (case 2). Vert en progression 37 (case 50), soit 2 cases derrière
+    // le départ rouge. Un recul de 4 franchit le départ et laisse le rouge en case 50 (derrière = 2).
     let state = game();
-    state = place(state, 0, [2, 56, 56, 56]);
+    state = place(state, 0, [2, 20, 56, 56]);
     state = place(state, 1, [37, -1, -1, -1]); // case 50
-    state = roll(state, 4, 3);
-    const backs = getLegalMoves(state).filter((m) => m.backward);
-    expect(backs).toHaveLength(0);
-    expect(getLegalMoves(state).every((m) => m.to >= 0)).toBe(true);
+    state = roll(state, 1, 3); // recul possible avec le 4 (somme) ; le 1 et le 3 ne donnent rien
+    const back = findMove(state, 0, (m) => m.backward && m.diceMask === 3)!;
+    expect(back).toBeTruthy();
+    expect(back.to).toBe(-2);
+    expect(back.quickCapture).toBe(true);
+    expect(back.captures).toEqual([{ color: 1, pawnId: 0 }]);
+    expect(back.path).toEqual([2, 1, 0, -1, -2]);
+    state = applyMove(state, 0, 0, back.id).state;
+    const capturer = state.players[0]!.pawns[0]!;
+    expect(capturer.pos).toBe(0);
+    expect(capturer.behind).toBe(2);
+    expect(state.players[1]!.pawns[0]!.pos).toBe(-1);
+    expect(state.players[1]!.pawns[0]!.capturedBy).toBe(0);
+  });
+
+  it('un pion déjà derrière son départ peut encore reculer pour capturer', () => {
+    let state = game();
+    state = place(state, 0, [0, 20, 56, 56]);
+    state.players[0]!.pawns[0]!.behind = 3; // rouge en case 49
+    state = place(state, 1, [35, -1, -1, -1]); // vert en case 48, une case derrière le rouge (49)
+    state = roll(state, 2, 1); // recul de 1 (un dé) ; le 2 mène en case 47 (vide)
+    const back = findMove(state, 0, (m) => m.backward && m.diceMask === 2)!;
+    expect(back).toBeTruthy();
+    expect(back.to).toBe(-4);
+    expect(back.captures).toEqual([{ color: 1, pawnId: 0 }]);
+    state = applyMove(state, 0, 0, back.id).state;
+    expect(state.players[0]!.pawns[0]!.behind).toBe(4);
+    expect(state.players[1]!.pawns[0]!.pos).toBe(-1);
+    expect(state.players[1]!.pawns[0]!.capturedBy).toBe(0);
   });
 
   it('un pion dans son propre couloir final ne recule pas, même pour capturer un intrus', () => {

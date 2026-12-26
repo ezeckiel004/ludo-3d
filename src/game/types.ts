@@ -22,11 +22,16 @@ export interface PawnState {
    */
   lane?: Color | null;
   /**
-   * Règles africaines : nombre de cases derrière sa case de départ (1 à 6) où le pion
-   * se trouve après une capture rapide par derrière. `pos` vaut alors 0 ; le pion
+   * Règles africaines : nombre de cases derrière sa case de départ où le pion
+   * se trouve après une capture par derrière. `pos` vaut alors 0 ; le pion
    * reprend ensuite son parcours normal depuis cette case jusqu'à l'arrivée.
    */
   behind?: number | null;
+  /**
+   * Règles africaines : couleur de l'adversaire qui retient ce pion capturé dans sa base.
+   * `pos` vaut alors -1 ; le pion ne sort de cette base qu'avec un 6.
+   */
+  capturedBy?: Color | null;
 }
 
 export interface PlayerState {
@@ -71,8 +76,10 @@ export interface LegalMove {
   backward: boolean;
   /** Couloir adverse dans lequel le pion entre pour capturer (règle africaine 9). */
   laneTarget: Color | null;
-  /** Capture rapide : recul depuis la case de départ vers une case située derrière le départ. */
+  /** Recul qui franchit la case de départ : le pion reste sur la case derrière son départ. */
   quickCapture?: boolean;
+  /** Règles africaines : base adverse d'où sort le pion capturé, récupéré avec un 6. */
+  capturedFrom?: Color | null;
 }
 
 export type GameEvent =
@@ -94,6 +101,7 @@ export type GameEvent =
       /** Couloir dont les cases (51..55) servent à dessiner le trajet. */
       lane?: Color | null;
       kind?: MoveKind;
+      capturedFrom?: Color | null;
     }
   | { seq: number; type: 'capture'; color: Color; pawnId: number; byColor: Color; byPawnId: number }
   | { seq: number; type: 'finish'; color: Color; pawnId: number }

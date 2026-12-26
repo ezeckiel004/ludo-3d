@@ -60,7 +60,7 @@ const AFRICAN_RULES: Array<{ n: number; title: string; text: string; icon?: Reac
   {
     n: 6,
     title: 'Capture',
-    text: 'Un pion capturé retourne à sa base. Une capture ne donne pas de lancer bonus dans ce mode : seul le double 6 fait rejouer.',
+    text: 'Un pion capturé ne retourne pas dans sa propre base : il est retenu dans la base de l’adversaire qui l’a capturé. Pour le récupérer, il faut faire un 6 sur un dé : le pion sort alors sur sa propre case de départ. Une capture ne donne pas de lancer bonus dans ce mode : seul le double 6 fait rejouer.',
   },
   {
     n: 7,
@@ -70,7 +70,7 @@ const AFRICAN_RULES: Array<{ n: number; title: string; text: string; icon?: Reac
   {
     n: 8,
     title: 'Capture par derrière',
-    text: 'Un pion peut reculer d’une valeur d’un dé, ou de la somme des deux, uniquement pour capturer un pion adverse. Il ne repasse jamais derrière sa case de départ, sauf pour la capture rapide depuis la case de départ (règle 11). Sur le plateau, une flèche signale un pion qui peut reculer pour capturer.',
+    text: 'Un pion peut reculer d’une valeur d’un dé, ou de la somme des deux, uniquement pour capturer un pion adverse. C’est possible depuis n’importe quelle case de la piste, y compris au-delà de sa propre case de départ : le pion s’arrête alors sur la case de capture, derrière son départ, puis reprend son parcours normal. La capture par derrière reste un choix : on peut toujours avancer à la place. Sur le plateau, une flèche signale un pion qui peut reculer pour capturer.',
     icon: <Undo2 className="h-4 w-4" />,
   },
   {
@@ -86,8 +86,8 @@ const AFRICAN_RULES: Array<{ n: number; title: string; text: string; icon?: Reac
   },
   {
     n: 11,
-    title: 'Capture sans arrivée, sauf capture rapide',
-    text: 'Une capture ordinaire, par l’avant ou par l’arrière, ne fait pas arriver le pion à la maison : il s’arrête sur la case de capture et continue son parcours normalement. Capture rapide : un pion posé sur sa case de départ (sorti avec un 6) peut reculer de la valeur d’un dé, même derrière sa case de départ, pour capturer un adversaire placé exactement à cette distance derrière le départ (de 1 à 6 cases). Le pion adverse retourne à sa base ; le pion qui a capturé reste sur la case de capture, derrière son départ, puis reprend son parcours normal depuis cette case jusqu’à l’arrivée. La capture est facultative : on peut avancer à la place. Les deux choix sont affichés dans « Coups possibles ».',
+    title: 'Capture sans arrivée',
+    text: 'Une capture ordinaire, par l’avant ou par l’arrière, ne fait pas arriver le pion à la maison : il s’arrête sur la case de capture et continue son parcours normalement. Capture rapide : un pion peut aussi reculer de la valeur d’un dé, ou de la somme des deux, pour capturer un adversaire placé derrière sa case de départ. Le pion adverse est retenu dans la base du captureur ; le pion qui a capturé reste sur la case de capture, derrière son départ, puis reprend son parcours normal depuis cette case jusqu’à l’arrivée. La capture est facultative : on peut avancer à la place. Les deux choix sont affichés dans « Coups possibles ».',
     icon: <Undo2 className="h-4 w-4" />,
   },
   {
