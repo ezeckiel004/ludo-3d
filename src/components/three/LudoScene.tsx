@@ -16,10 +16,11 @@ import {
   cellKey,
   FINISH_ANCHOR,
   stackOffset,
+  trackCoordForOffset,
   worldForProgress,
   worldForTrackOffset,
 } from '@/game/board';
-import { COLOR_HEX, type Color } from '@/game/constants';
+import { BASE_PATH_POSITION, COLOR_HEX, type Color } from '@/game/constants';
 import { currentPlayer, getLegalMoves } from '@/game/engine';
 import type { GameState, LegalMove } from '@/game/types';
 import type { BoardSkin, DiceSkin, PionSkin } from '@/lib/catalog';
@@ -50,7 +51,7 @@ function finishWorld(color: Color, pawnId: number): World2 {
 function computeStaticPositions(state: GameState): Map<string, { x: number; y: number; z: number }> {
   const result = new Map<string, { x: number; y: number; z: number }>();
   for (const player of state.players) {
-    const groups = new Map<string, Array<{ pawnId: number; pos: number; lane: Color | null; order: number }>>();
+    const groups = new Map<string, Array<{ pawnId: number; pos: number; lane: Color | null; behind: number; order: number }>>();
     for (const pawn of player.pawns) {
       if (pawn.pos === -1) {
         const [x, z] = baseSlot(player.color, pawn.id);
@@ -60,16 +61,30 @@ function computeStaticPositions(state: GameState): Map<string, { x: number; y: n
         result.set(`${player.color}:${pawn.id}`, { x, y: FINISH_Y, z });
       } else {
         const lane = pawn.lane ?? null;
-        const key = lane != null ? cellKey(lane, pawn.pos) : cellKey(player.color, pawn.pos);
+        const behind = pawn.behind != null && pawn.behind > 0 ? pawn.behind : 0;
+        const behindCoord = behind > 0 ? trackCoordForOffset(player.color, -behind) : null;
+        const key =
+          behind > 0
+            ? behindCoord
+              ? `${behindCoord[0]}:${behindCoord[1]}`
+              : `behind-${player.color}-${behind}`
+            : lane != null
+              ? cellKey(lane, pawn.pos)
+              : cellKey(player.color, pawn.pos);
         const list = groups.get(key) ?? [];
-        list.push({ pawnId: pawn.id, pos: pawn.pos, lane, order: list.length });
+        list.push({ pawnId: pawn.id, pos: pawn.pos, lane, behind, order: list.length });
         groups.set(key, list);
       }
     }
     for (const list of groups.values()) {
       const count = list.length;
       list.forEach((item, index) => {
-        const world = item.lane != null ? worldForProgress(item.lane, item.pos) : worldForProgress(player.color, item.pos);
+        const world =
+          item.behind > 0
+            ? worldForTrackOffset(player.color, -item.behind)
+            : item.lane != null
+              ? worldForProgress(item.lane, item.pos)
+              : worldForProgress(player.color, item.pos);
         if (!world) return;
         const [ox, oz] = stackOffset(index, count);
         result.set(`${player.color}:${item.pawnId}`, { x: world[0] + ox, y: TRACK_Y, z: world[1] + oz });
@@ -141,7 +156,7 @@ function StaticPawn({ color, pawnId, skin, playable, reducedMotion, onSelect, on
 }
 
 function movePoint(color: Color, pos: number, pawnId: number, lane?: Color | null): [number, number, number] {
-  if (pos === -1) {
+  if (pos === BASE_PATH_POSITION) {
     const [x, z] = baseSlot(color, pawnId);
     return [x, BASE_Y, z];
   }
@@ -149,7 +164,7 @@ function movePoint(color: Color, pos: number, pawnId: number, lane?: Color | nul
     const [x, z] = finishWorld(color, pawnId);
     return [x, FINISH_Y, z];
   }
-  // Positions négatives : recul derrière la case de départ (capture rapide).
+  // Positions négatives : cases derrière la case de départ (capture rapide).
   if (pos < 0) {
     const world = worldForTrackOffset(color, pos);
     return world ? [world[0], TRACK_Y, world[1]] : [0, TRACK_Y, 0];
@@ -377,7 +392,9 @@ function PawnLayer({
   const previewWorld = previewMove
     ? previewMove.to === 56
       ? finishWorld(previewMove.color, previewMove.pawnId)
-      : worldForProgress(previewMove.color, previewMove.to)
+      : previewMove.to < 0
+        ? worldForTrackOffset(previewMove.color, previewMove.to)
+        : worldForProgress(previewMove.color, previewMove.to)
     : null;
 
   // Plusieurs coups possibles pour ce pion (avancer ou capturer par derrière) :

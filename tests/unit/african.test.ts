@@ -284,7 +284,7 @@ describe('capture rapide par derrière depuis la sortie', () => {
     return applyMove(state, 0, 0, exit.id).state;
   }
 
-  it('après 6 + 4, propose d’avancer de 4 ou de reculer de 4 pour capturer et arriver', () => {
+  it('après 6 + 4, propose d’avancer de 4 ou de reculer de 4 pour capturer (sans quitter la case)', () => {
     const state = quickSetup(6, 4);
     expect(state.diceValues).toEqual([4]);
     const moves = getLegalMoves(state);
@@ -296,26 +296,58 @@ describe('capture rapide par derrière depuis la sortie', () => {
     expect(quick).toBeTruthy();
     expect(quick.backward).toBe(true);
     expect(quick.from).toBe(0);
-    expect(quick.to).toBe(FINISH_POSITION);
-    expect(quick.finished).toBe(true);
+    expect(quick.to).toBe(-4);
+    expect(quick.finished).toBe(false);
     expect(quick.captures).toEqual([{ color: 1, pawnId: 0 }]);
-    expect(quick.path).toEqual([0, -1, -2, -3, -4, FINISH_POSITION]);
+    expect(quick.path).toEqual([0, -1, -2, -3, -4]);
   });
 
-  it('la capture rapide envoie le pion à l’arrivée et le pion adverse à sa base, sans relance', () => {
+  it('la capture rapide laisse le pion sur la case de capture et renvoie l’adversaire à sa base', () => {
     let state = quickSetup(6, 4);
     const quick = getLegalMoves(state).find((m) => m.quickCapture)!;
     state = applyMove(state, 0, 0, quick.id).state;
-    expect(state.players[0]!.pawns[0]!.pos).toBe(FINISH_POSITION);
-    // Deux pions rouges étaient déjà à l'arrivée, le troisième vient d'y arriver.
-    expect(state.players[0]!.pawnsFinished).toBe(3);
+    const capturer = state.players[0]!.pawns[0]!;
+    expect(capturer.pos).toBe(0);
+    expect(capturer.behind).toBe(4);
+    // Deux pions rouges étaient déjà à l'arrivée : le troisième n'y va pas.
+    expect(state.players[0]!.pawnsFinished).toBe(2);
     expect(state.players[0]!.captures).toBe(1);
     expect(state.players[1]!.pawns[0]!.pos).toBe(-1);
     expect(state.players[1]!.pawnsLost).toBe(1);
     expect(state.events.some((e) => e.type === 'capture')).toBe(true);
-    expect(state.events.some((e) => e.type === 'finish')).toBe(true);
+    expect(state.events.some((e) => e.type === 'finish')).toBe(false);
     expect(state.turn).toBe(1);
     expect(state.phase).toBe('roll');
+  });
+
+  it('depuis la case de capture, le pion reprend son parcours normal vers son couloir', () => {
+    let state = quickSetup(6, 4);
+    state = applyMove(state, 0, 0, getLegalMoves(state).find((m) => m.quickCapture)!.id).state;
+    state = withTurn(state, 0);
+    state = roll(state, 3, 2); // seul pion jouable : la somme 5 s'applique
+    const moves = getLegalMoves(state);
+    expect(moves).toHaveLength(1);
+    expect(moves[0]!.to).toBe(1);
+    expect(moves[0]!.path).toEqual([-4, -3, -2, -1, 0, 1]);
+    state = applyMove(state, 0, 0, moves[0]!.id).state;
+    const pawn = state.players[0]!.pawns[0]!;
+    expect(pawn.pos).toBe(1);
+    expect(pawn.behind).toBeNull();
+    expect(state.players[0]!.pawnsFinished).toBe(2);
+  });
+
+  it('le pion peut aussi s’arrêter sur une case encore derrière le départ', () => {
+    let state = quickSetup(6, 4);
+    state = applyMove(state, 0, 0, getLegalMoves(state).find((m) => m.quickCapture)!.id).state;
+    state = withTurn(state, 0);
+    state = roll(state, 1, 1); // somme 2 : -4 + 2 = -2
+    const moves = getLegalMoves(state);
+    expect(moves).toHaveLength(1);
+    expect(moves[0]!.to).toBe(-2);
+    state = applyMove(state, 0, 0, moves[0]!.id).state;
+    const pawn = state.players[0]!.pawns[0]!;
+    expect(pawn.pos).toBe(0);
+    expect(pawn.behind).toBe(2);
   });
 
   it('la capture est facultative : on peut avancer à la place', () => {
@@ -334,7 +366,8 @@ describe('capture rapide par derrière depuis la sortie', () => {
     expect(state.diceValues).toEqual([4]);
     const quick = getLegalMoves(state).find((m) => m.quickCapture)!;
     expect(quick).toBeTruthy();
-    expect(quick.to).toBe(FINISH_POSITION);
+    expect(quick.to).toBe(-4);
+    expect(quick.finished).toBe(false);
     expect(quick.captures).toEqual([{ color: 1, pawnId: 0 }]);
   });
 
@@ -346,9 +379,10 @@ describe('capture rapide par derrière depuis la sortie', () => {
     expect(state.diceValues).toEqual([3]);
     const quick = getLegalMoves(state).find((m) => m.quickCapture)!;
     expect(quick).toBeTruthy();
-    expect(quick.path).toEqual([0, -1, -2, -3, FINISH_POSITION]);
+    expect(quick.path).toEqual([0, -1, -2, -3]);
     state = applyMove(state, 0, 0, quick.id).state;
-    expect(state.players[0]!.pawns[0]!.pos).toBe(FINISH_POSITION);
+    expect(state.players[0]!.pawns[0]!.pos).toBe(0);
+    expect(state.players[0]!.pawns[0]!.behind).toBe(3);
     expect(state.players[1]!.pawns[0]!.pos).toBe(-1);
   });
 
@@ -361,15 +395,17 @@ describe('capture rapide par derrière depuis la sortie', () => {
     const quick = findMove(state, 0, (m) => m.quickCapture === true && m.diceMask === 2)!;
     expect(quick).toBeTruthy();
     expect(quick.from).toBe(0);
-    expect(quick.to).toBe(FINISH_POSITION);
+    expect(quick.to).toBe(-4);
     expect(quick.captures).toEqual([{ color: 1, pawnId: 0 }]);
     // Avancer reste possible : la capture est facultative.
     expect(findMove(state, 0, (m) => !m.backward && m.to === 4)).toBeTruthy();
     state = applyMove(state, 0, 0, quick.id).state;
-    expect(state.players[0]!.pawns[0]!.pos).toBe(FINISH_POSITION);
+    expect(state.players[0]!.pawns[0]!.pos).toBe(0);
+    expect(state.players[0]!.pawns[0]!.behind).toBe(4);
     expect(state.players[1]!.pawns[0]!.pos).toBe(-1);
-    // Le 6 restant se joue avec l'autre pion (10 -> 16).
+    // Le 6 restant se joue avec l'autre pion (10 -> 16), jamais avec celui qui a capturé.
     expect(state.diceValues).toEqual([6]);
+    expect(getLegalMoves(state).some((m) => m.pawnId === 0)).toBe(false);
     state = applyMove(
       state,
       0,
@@ -378,6 +414,20 @@ describe('capture rapide par derrière depuis la sortie', () => {
     ).state;
     expect(state.players[0]!.pawns[1]!.pos).toBe(16);
     expect(state.turn).toBe(1);
+  });
+
+  it('un pion placé derrière son départ peut être capturé sur cette case', () => {
+    let state = game();
+    state = place(state, 0, [0, 56, 56, 56]);
+    state = place(state, 1, [36, 20, -1, -1]);
+    state.players[0]!.pawns[0]!.behind = 2; // rouge en case 50 (2 cases derrière son départ)
+    state = withTurn(state, 1);
+    state = roll(state, 1, 5);
+    const capture = findMove(state, 0, (m) => m.to === 37)!;
+    expect(capture.captures).toEqual([{ color: 0, pawnId: 0 }]);
+    state = applyMove(state, 1, 0, capture.id).state;
+    expect(state.players[0]!.pawns[0]!.pos).toBe(-1);
+    expect(state.players[0]!.pawns[0]!.behind).toBeNull();
   });
 
   it('la somme des deux dés ne sert jamais à la capture rapide', () => {
@@ -440,19 +490,31 @@ describe('règle 4 — deux valeurs sur deux pions ou additionnées sur un seul'
     expect(state.turn).toBe(1);
   });
 
-  it('un même pion ne peut pas jouer les deux dés séparés : il joue la somme', () => {
+  it('un seul pion jouable : 4 + 2 ne propose que la somme 6, jamais un dé seul', () => {
     let state = game();
     state = place(state, 0, [10, -1, -1, -1]);
+    state = roll(state, 4, 2);
+    const moves = getLegalMoves(state);
+    expect(moves).toHaveLength(1);
+    expect(moves[0]!.diceMask).toBe(3);
+    expect(moves[0]!.to).toBe(16);
+  });
+
+  it('un même pion ne joue pas les deux dés séparés : il joue la somme', () => {
+    let state = game();
+    state = place(state, 0, [10, 20, -1, -1]);
     state = roll(state, 4, 3);
     const pawn0 = getLegalMoves(state).filter((m) => m.pawnId === 0).map((m) => m.to).sort((a, b) => a - b);
     expect(pawn0).toEqual([13, 14, 17]); // un dé seul (4 ou 3) ou la somme 7
     const first = findMove(state, 0, (m) => m.diceMask === 1 && m.to === 14)!;
     state = applyMove(state, 0, 0, first.id).state;
-    // Aucun autre pion : le 3 restant ne peut pas être joué, le tour passe.
-    expect(state.diceValues).toBeNull();
-    expect(getLegalMoves(state)).toEqual([]);
-    expect(state.turn).toBe(1);
+    // Le 3 restant se joue avec l'autre pion (20 -> 23).
+    expect(state.diceValues).toEqual([3]);
+    expect(getLegalMoves(state).some((m) => m.pawnId === 0)).toBe(false);
+    state = applyMove(state, 0, 1, findMove(state, 1, (m) => m.to === 23)!.id).state;
     expect(state.players[0]!.pawns[0]!.pos).toBe(14);
+    expect(state.players[0]!.pawns[1]!.pos).toBe(23);
+    expect(state.turn).toBe(1);
   });
 
   it('un pion qui capture avec un dé ne peut pas avancer avec l’autre : un autre pion joue le dé restant', () => {
@@ -478,19 +540,35 @@ describe('règle 4 — deux valeurs sur deux pions ou additionnées sur un seul'
     expect(state.turn).toBe(1);
   });
 
-  it('un pion qui capture avec un dé et sans autre pion s’arrête sur la case de capture', () => {
+  it('sans autre pion, une capture avec un seul dé n’est pas proposée : on joue la somme', () => {
     let state = game();
     state = place(state, 0, [10, -1, -1, -1]);
     state = place(state, 1, [1, -1, -1, -1]); // case 14
-    state = roll(state, 4, 3);
-    // La somme 4 + 3 reste proposée sur le même pion.
-    expect(findMove(state, 0, (m) => m.diceMask === 3 && m.to === 17)).toBeTruthy();
-    const capture = findMove(state, 0, (m) => m.diceMask === 1 && m.to === 14 && m.captures.length === 1)!;
-    state = applyMove(state, 0, 0, capture.id).state;
-    expect(state.players[0]!.pawns[0]!.pos).toBe(14);
-    expect(state.players[1]!.pawns[0]!.pos).toBe(-1);
-    expect(state.turn).toBe(1);
-    expect(state.phase).toBe('roll');
+    state = roll(state, 4, 2);
+    const moves = getLegalMoves(state);
+    // Le 4 seul capturerait en 14, mais le 2 restant ne pourrait pas être joué.
+    expect(moves.some((m) => m.diceMask !== 3)).toBe(false);
+    expect(moves).toHaveLength(1);
+    expect(moves[0]!.diceMask).toBe(3);
+    expect(moves[0]!.to).toBe(16);
+
+    // Avec un autre pion : capture avec 4, puis le 2 pour l'autre pion.
+    let two = game();
+    two = place(two, 0, [10, 20, -1, -1]);
+    two = place(two, 1, [1, -1, -1, -1]);
+    two = roll(two, 4, 2);
+    const capture = findMove(two, 0, (m) => m.diceMask === 1 && m.to === 14 && m.captures.length === 1)!;
+    expect(capture).toBeTruthy();
+    let after = applyMove(two, 0, 0, capture.id).state;
+    expect(after.players[0]!.pawns[0]!.pos).toBe(14);
+    expect(after.players[1]!.pawns[0]!.pos).toBe(-1);
+    expect(after.diceValues).toEqual([2]);
+    // Le même pion ne rejoue pas : seul l'autre pion peut jouer le 2.
+    expect(getLegalMoves(after).every((m) => m.pawnId === 1)).toBe(true);
+    after = applyMove(after, 0, 1, findMove(after, 1, (m) => m.to === 22)!.id).state;
+    expect(after.players[0]!.pawns[1]!.pos).toBe(22);
+    expect(after.turn).toBe(1);
+    expect(after.phase).toBe('roll');
   });
 
   it('avec un double non-6, un seul dé par pion (pas de doublon de coup)', () => {
@@ -582,7 +660,7 @@ describe('règle 7 — capture partout, y compris sur les cases sûres', () => {
     // Case 8 : couleur 1 progression 47 -> (13+47)%52 = 8.
     state = place(state, 0, [4, 56, 56, 56]);
     state = place(state, 1, [47, -1, -1, -1]);
-    state = roll(state, 4, 1);
+    state = roll(state, 2, 2);
     const move = findMove(state, 0, (m) => !m.backward && m.to === 8)!;
     expect(move.captures).toEqual([{ color: 1, pawnId: 0 }]);
     state = applyMove(state, 0, 0, move.id).state;
@@ -594,7 +672,7 @@ describe('règle 7 — capture partout, y compris sur les cases sûres', () => {
     let state = game();
     state = place(state, 0, [11, 56, 56, 56]);
     state = place(state, 1, [0, -1, -1, -1]); // départ vert = case 13
-    state = roll(state, 2, 5);
+    state = roll(state, 1, 1);
     const move = findMove(state, 0, (m) => !m.backward && m.to === 13)!;
     expect(move.captures).toEqual([{ color: 1, pawnId: 0 }]);
     state = applyMove(state, 0, 0, move.id).state;
@@ -623,7 +701,7 @@ describe('règle 7 — capture partout, y compris sur les cases sûres', () => {
 describe('règle 8 — capture par derrière, jamais derrière la case de départ', () => {
   it('recul d’une valeur de dé uniquement pour capturer', () => {
     let state = game();
-    state = place(state, 0, [10, 56, 56, 56]);
+    state = place(state, 0, [10, 20, 56, 56]);
     state = place(state, 1, [46, -1, -1, -1]); // (13+46)%52 = 7
     state = roll(state, 3, 4);
     const back = findMove(state, 0, (m) => m.backward)!;
@@ -635,6 +713,17 @@ describe('règle 8 — capture par derrière, jamais derrière la case de dépar
     state = applyMove(state, 0, 0, back.id).state;
     expect(state.players[0]!.pawns[0]!.pos).toBe(7);
     expect(state.players[1]!.pawns[0]!.pos).toBe(-1);
+  });
+
+  it('sans autre pion, pas de recul avec un seul dé : la somme avance', () => {
+    let state = game();
+    state = place(state, 0, [10, 56, 56, 56]);
+    state = place(state, 1, [46, -1, -1, -1]); // case 7
+    state = roll(state, 3, 4);
+    const moves = getLegalMoves(state);
+    expect(moves).toHaveLength(1);
+    expect(moves[0]!.backward).toBe(false);
+    expect(moves[0]!.to).toBe(17);
   });
 
   it('recul de la somme des deux dés pour capturer', () => {
@@ -684,7 +773,7 @@ describe('règle 9 — capture dans un couloir final adverse', () => {
   /** Couloir vert (1) : entrée à la case 11 ; le rouge y arrive à la progression 11. */
   function laneSetup(lanePos: number): GameState {
     let state = game();
-    state = place(state, 0, [11, 56, 56, 56]);
+    state = place(state, 0, [11, 20, 56, 56]);
     state = place(state, 1, [lanePos, -1, -1, -1]); // vert dans son couloir
     return state;
   }
@@ -704,6 +793,9 @@ describe('règle 9 — capture dans un couloir final adverse', () => {
     expect(invader.pos).toBe(51);
     expect(invader.lane).toBe(1);
     expect(state.players[1]!.pawns[0]!.pos).toBe(-1);
+    // Le dé restant (3) se joue avec l'autre pion, puis le tour passe.
+    expect(state.diceValues).toEqual([3]);
+    state = applyMove(state, 0, 1, findMove(state, 1, (m) => m.to === 23)!.id).state;
     expect(state.turn).toBe(1);
 
     // Deuxième case du couloir : 2 pas depuis l'entrée.
@@ -764,8 +856,8 @@ describe('règle 9 — capture dans un couloir final adverse', () => {
     expect(getLegalMoves(notDouble).some((m) => m.kind === 'free')).toBe(false);
 
     let double = roll(state, 6, 6);
-    // Utiliser un seul 6 pour avancer l'autre pion consomme le double 6 : plus de libération.
-    double = applyMove(double, 0, 1, findMove(double, 1, (m) => m.diceMask === 1 && m.to === 16)!.id).state;
+    // Jouer les deux 6 sur l'autre pion consomme le double 6 : plus de libération.
+    double = applyMove(double, 0, 1, findMove(double, 1, (m) => m.diceMask === 3 && m.to === 22)!.id).state;
     expect(double.phase).toBe('roll');
     expect(double.diceValues).toBeNull();
     expect(getLegalMoves(double).some((m) => m.kind === 'free')).toBe(false);
@@ -786,7 +878,7 @@ describe('règle 9 — capture dans un couloir final adverse', () => {
     // Le propriétaire (vert) capture l'intrus depuis sa piste : progression 50 -> couloir 51.
     let owner = game([0, 1]);
     owner = place(owner, 0, [51, 56, 56, 56], [1, null, null, null]);
-    owner = place(owner, 1, [50, -1, -1, -1]);
+    owner = place(owner, 1, [50, 20, -1, -1]);
     owner = withTurn(owner, 1);
     owner = roll(owner, 1, 5);
     const capture = getLegalMoves(owner).find((m) => m.pawnId === 0 && m.to === 51)!;
@@ -803,7 +895,7 @@ describe('règle 9 — capture dans un couloir final adverse', () => {
     // Intrus en 52 ; le vert avance de 4 depuis 50 -> 54 sans capturer.
     let state = game([0, 1]);
     state = place(state, 0, [52, 56, 56, 56], [1, null, null, null]);
-    state = place(state, 1, [50, -1, -1, -1]);
+    state = place(state, 1, [50, 20, -1, -1]);
     state = withTurn(state, 1);
     state = roll(state, 4, 2);
     const pass = getLegalMoves(state).find((m) => m.pawnId === 0 && m.to === 54)!;
@@ -865,7 +957,7 @@ describe('règle 11 — une capture ne mène pas à l’arrivée', () => {
 
   it('une capture par l’arrière laisse le pion sur la case de capture', () => {
     let state = game([0, 1]);
-    state = place(state, 0, [10, 56, 56, 56]);
+    state = place(state, 0, [10, 20, 56, 56]);
     state = place(state, 1, [46, -1, -1, -1]); // case 7
     state = roll(state, 3, 4);
     const back = findMove(state, 0, (m) => m.backward)!;
@@ -873,12 +965,12 @@ describe('règle 11 — une capture ne mène pas à l’arrivée', () => {
     expect(back.finished).toBe(false);
     state = applyMove(state, 0, 0, back.id).state;
     expect(state.players[0]!.pawns[0]!.pos).toBe(7);
-    expect(state.players[0]!.pawnsFinished).toBe(3);
+    expect(state.players[0]!.pawnsFinished).toBe(2);
   });
 
   it('une capture dans son propre couloir ne mène pas non plus à l’arrivée', () => {
     let state = game([0, 1]);
-    state = place(state, 0, [51, 56, 56, 56]);
+    state = place(state, 0, [51, 20, 56, 56]);
     state = place(state, 1, [52, -1, -1, -1], [0, null, null, null]); // intrus vert bloqué en 52
     state = withTurn(state, 0);
     state = roll(state, 1, 3);
@@ -886,13 +978,13 @@ describe('règle 11 — une capture ne mène pas à l’arrivée', () => {
     expect(capture.finished).toBe(false);
     state = applyMove(state, 0, 0, capture.id).state;
     expect(state.players[0]!.pawns[0]!.pos).toBe(52);
-    expect(state.players[0]!.pawnsFinished).toBe(3);
+    expect(state.players[0]!.pawnsFinished).toBe(2);
     expect(state.players[1]!.pawns[0]!.pos).toBe(-1);
   });
 
   it('une capture dans un couloir adverse y laisse le pion bloqué', () => {
     let state = game([0, 1]);
-    state = place(state, 0, [11, -1, -1, -1]);
+    state = place(state, 0, [11, 20, -1, -1]);
     state = place(state, 1, [51, -1, -1, -1]);
     state = roll(state, 1, 3);
     const entry = findMove(state, 0, (m) => m.laneTarget === 1)!;
@@ -923,7 +1015,7 @@ describe('règle 12 — option : deux pions de même couleur forment un barrage'
 
   it('sans l’option, tomber sur deux pions adverses les capture tous', () => {
     let state = game([0, 1], AFR({ blockade: false }));
-    state = place(state, 0, [10, 56, 56, 56]);
+    state = place(state, 0, [10, 20, 56, 56]);
     state = place(state, 1, [1, 1, -1, -1]); // case 14
     state = roll(state, 4, 2);
     const move = findMove(state, 0, (m) => !m.backward && m.to === 14)!;

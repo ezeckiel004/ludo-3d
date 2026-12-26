@@ -146,7 +146,7 @@ function moveLabel(move: LegalMove, values: number[]): { action: string; hint: s
         : (values[0] ?? 0);
   let action: string;
   if (move.kind === 'free') action = 'Libérer le pion bloqué';
-  else if (move.quickCapture) action = `Capture rapide · recul de ${steps} → arrivée`;
+  else if (move.quickCapture) action = `Capture rapide · recul de ${steps} — capture`;
   else if (move.backward) action = `Recul de ${steps} — capture`;
   else if (move.laneTarget != null) action = `Couloir ${COLOR_NAMES[move.laneTarget]} — capture`;
   else if (move.entered) action = `Sortie de base (${steps})`;

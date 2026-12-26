@@ -21,6 +21,12 @@ export interface PawnState {
    * Absent ou null : le pion est sur la piste, dans sa base, son couloir ou arrivé.
    */
   lane?: Color | null;
+  /**
+   * Règles africaines : nombre de cases derrière sa case de départ (1 à 6) où le pion
+   * se trouve après une capture rapide par derrière. `pos` vaut alors 0 ; le pion
+   * reprend ensuite son parcours normal depuis cette case jusqu'à l'arrivée.
+   */
+  behind?: number | null;
 }
 
 export interface PlayerState {
@@ -65,7 +71,7 @@ export interface LegalMove {
   backward: boolean;
   /** Couloir adverse dans lequel le pion entre pour capturer (règle africaine 9). */
   laneTarget: Color | null;
-  /** Capture rapide : recul juste après une sortie de base, le pion va directement à l'arrivée. */
+  /** Capture rapide : recul depuis la case de départ vers une case située derrière le départ. */
   quickCapture?: boolean;
 }
 

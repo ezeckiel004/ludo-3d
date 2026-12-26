@@ -43,6 +43,8 @@ export const TRACK_LENGTH = 52;
 /** 0 à 50 sur la piste, 51 à 55 dans le couloir, 56 = arrivée. */
 export const HOME_LANE_START = 51;
 export const FINISH_POSITION = 56;
+/** Marqueur de base pour les chemins d'animation (un pion sorti de base part de là). */
+export const BASE_PATH_POSITION = -100;
 export const PAWNS_PER_PLAYER = 4;
 
 export const ONLINE_TURN_MS = 30_000;

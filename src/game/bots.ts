@@ -1,5 +1,14 @@
 import { FINISH_POSITION, type BotDifficulty, type Color } from './constants';
-import { currentPlayer, getLegalMoves, globalCell, isAfrican, isSafeCell, rulesOf } from './engine';
+import {
+  currentPlayer,
+  getLegalMoves,
+  globalCellAt,
+  isAfrican,
+  isSafeCell,
+  pawnProgress,
+  pawnTrackCell,
+  rulesOf,
+} from './engine';
 import type { GameState, LegalMove, PlayerState } from './types';
 
 export type Rng = () => number;
@@ -18,11 +27,12 @@ function threatsOnCell(state: GameState, color: Color, cell: number): number {
   for (const other of state.players) {
     if (other.color === color) continue;
     for (const pawn of other.pawns) {
-      if (pawn.pos < 0 || pawn.pos > 50) continue;
+      if (pawnTrackCell(other.color, pawn) === null) continue;
+      const from = pawnProgress(pawn);
       for (let dice = 1; dice <= 6; dice += 1) {
-        const to = pawn.pos + dice;
+        const to = from + dice;
         if (to > 50) continue; // une capture ne se fait que sur la piste commune
-        if (globalCell(other.color, to) === cell) {
+        if (globalCellAt(other.color, to) === cell) {
           threats += 1;
           break;
         }
@@ -35,17 +45,13 @@ function threatsOnCell(state: GameState, color: Color, cell: number): number {
 /** Nombre de pions adverses qui menacent la case actuelle d'un pion. */
 function threatsOnPawn(state: GameState, player: PlayerState, pawnId: number): number {
   const pawn = player.pawns[pawnId];
-  if (!pawn || pawn.lane != null || pawn.pos < 0 || pawn.pos > 50) return 0;
-  const cell = globalCell(player.color, pawn.pos);
-  if (cell === null) return 0;
+  const cell = pawn ? pawnTrackCell(player.color, pawn) : null;
+  if (!pawn || cell === null) return 0;
   const african = isAfrican(state);
   // Mode classique : les cases sûres protègent. Règles africaines : capture partout.
   if (!african && isSafeCell(cell)) return 0;
   // Deux pions de même couleur sur une case s'y protègent (en classique).
-  const sameCell = player.pawns.filter((candidate) => {
-    if (candidate.lane != null || candidate.pos < 0 || candidate.pos > 50) return false;
-    return globalCell(player.color, candidate.pos) === cell;
-  }).length;
+  const sameCell = player.pawns.filter((candidate) => pawnTrackCell(player.color, candidate) === cell).length;
   if (!african && sameCell >= 2) return 0;
   if (african && sameCell >= 2 && rulesOf(state).blockade) return 0;
   return threatsOnCell(state, player.color, cell);
@@ -89,14 +95,13 @@ export function scoreMove(state: GameState, move: LegalMove, difficulty: BotDiff
   score += move.to * (difficulty === 'hard' ? 0.65 : 0.35);
 
   const player = currentPlayer(state);
-  const destCell = move.to <= 50 ? globalCell(move.color, move.to) : null;
+  const destCell = move.to <= 50 ? globalCellAt(move.color, move.to) : null;
   const destSafe = !african && destCell !== null && isSafeCell(destCell);
 
   if (destCell !== null && move.laneTarget == null) {
     const sameDest = player.pawns.filter((pawn, index) => {
       if (index === move.pawnId) return false;
-      if (pawn.lane != null || pawn.pos < 0 || pawn.pos > 50) return false;
-      return globalCell(player.color, pawn.pos) === destCell;
+      return pawnTrackCell(player.color, pawn) === destCell;
     }).length;
     const protectedDest = sameDest >= 1 && (!african || rulesOf(state).blockade); // ils seront au moins deux sur la case
 
@@ -125,9 +130,9 @@ export function scoreMove(state: GameState, move: LegalMove, difficulty: BotDiff
 }
 
 function movingAwayFromThreat(state: GameState, move: LegalMove, destCell: number): boolean {
-  if (move.from < 0 || move.from > 50 || move.backward) return false;
-  const fromCell = globalCell(move.color, move.from);
-  return fromCell !== null && fromCell !== destCell;
+  if (move.entered || move.from > 50 || move.backward) return false;
+  const fromCell = globalCellAt(move.color, move.from);
+  return fromCell !== destCell;
 }
 
 /** Choisit un coup parmi les coups légaux. Renvoie null si aucun coup n'est possible. */

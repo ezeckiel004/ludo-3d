@@ -157,11 +157,16 @@ export function worldForProgress(color: Color, pos: number): [number, number] | 
   return coord ? gridToWorld(coord) : null;
 }
 
-/** Position monde sur la piste commune pour un décalage quelconque (négatif = derrière le départ). */
-export function worldForTrackOffset(color: Color, offset: number): [number, number] | null {
+/** Case (colonne, ligne) de la piste commune pour un décalage quelconque (négatif = derrière le départ). */
+export function trackCoordForOffset(color: Color, offset: number): GridCoord | null {
   const cell =
     (((START_OFFSETS[color] + offset) % TRACK_COORDS.length) + TRACK_COORDS.length) % TRACK_COORDS.length;
-  const coord = TRACK_COORDS[cell];
+  return TRACK_COORDS[cell] ?? null;
+}
+
+/** Position monde sur la piste commune pour un décalage quelconque (négatif = derrière le départ). */
+export function worldForTrackOffset(color: Color, offset: number): [number, number] | null {
+  const coord = trackCoordForOffset(color, offset);
   return coord ? gridToWorld(coord) : null;
 }
 

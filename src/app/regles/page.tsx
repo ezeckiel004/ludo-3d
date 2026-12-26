@@ -50,7 +50,7 @@ const AFRICAN_RULES: Array<{ n: number; title: string; text: string; icon?: Reac
   {
     n: 4,
     title: 'Répartition des dés',
-    text: 'Les deux valeurs se répartissent sur deux pions différents (un dé par pion) ou s’additionnent sur un seul pion. Un même pion ne fait qu’une action par lancer : un pion qui capture avec un dé ne peut pas avancer avec l’autre dé, un autre pion doit jouer ce dé. S’il n’y a pas d’autre pion jouable, on avance avec la somme des deux dés. Exception : le pion qui vient de sortir de base peut jouer le dé restant (règle 3). Tous les coups possibles sont affichés en bas de l’écran, avec le dé ou la somme utilisés.',
+    text: 'Les deux valeurs se répartissent sur deux pions différents (un dé par pion) ou s’additionnent sur un seul pion. Les deux dés doivent toujours être joués : un coup qui n’utilise qu’un seul dé n’est proposé que si le dé restant peut ensuite être joué par un autre pion. S’il n’y a pas d’autre pion jouable, on joue la somme des deux dés. Un même pion ne fait qu’une action par lancer : un pion qui capture avec un dé ne peut pas avancer avec l’autre dé, un autre pion doit jouer ce dé. Exception : le pion qui vient de sortir de base peut jouer le dé restant (règle 3). Tous les coups possibles sont affichés en bas de l’écran, avec le dé ou la somme utilisés.',
   },
   {
     n: 5,
@@ -87,7 +87,7 @@ const AFRICAN_RULES: Array<{ n: number; title: string; text: string; icon?: Reac
   {
     n: 11,
     title: 'Capture sans arrivée, sauf capture rapide',
-    text: 'Une capture ordinaire, par l’avant ou par l’arrière, ne fait pas arriver le pion à la maison : il s’arrête sur la case de capture et continue son parcours normalement. Exception : un pion posé sur sa case de départ (sorti avec un 6) peut reculer de la valeur d’un dé, même derrière sa case de départ, pour capturer un adversaire placé exactement à cette distance derrière le départ (de 1 à 6 cases). Le pion adverse retourne à sa base et le pion qui a capturé va directement à l’arrivée (il ne rejoue plus). La capture est facultative : on peut avancer à la place. Les deux choix sont affichés dans « Coups possibles ».',
+    text: 'Une capture ordinaire, par l’avant ou par l’arrière, ne fait pas arriver le pion à la maison : il s’arrête sur la case de capture et continue son parcours normalement. Capture rapide : un pion posé sur sa case de départ (sorti avec un 6) peut reculer de la valeur d’un dé, même derrière sa case de départ, pour capturer un adversaire placé exactement à cette distance derrière le départ (de 1 à 6 cases). Le pion adverse retourne à sa base ; le pion qui a capturé reste sur la case de capture, derrière son départ, puis reprend son parcours normal depuis cette case jusqu’à l’arrivée. La capture est facultative : on peut avancer à la place. Les deux choix sont affichés dans « Coups possibles ».',
     icon: <Undo2 className="h-4 w-4" />,
   },
   {

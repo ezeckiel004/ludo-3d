@@ -1,4 +1,5 @@
 import {
+  BASE_PATH_POSITION,
   COLORS,
   FINISH_POSITION,
   HOME_LANE_START,
@@ -45,6 +46,24 @@ export function rulesOf(state: GameState): Required<GameRules> {
 
 export function isAfrican(state: GameState): boolean {
   return state.rules?.mode === 'african';
+}
+
+/** Progression signée d'un pion sur la piste : négative = cases derrière sa case de départ. */
+export function pawnProgress(pawn: PawnState): number {
+  return pawn.behind != null && pawn.behind > 0 ? -pawn.behind : pawn.pos;
+}
+
+/** Case de la piste commune pour une progression signée (négative = derrière le départ). */
+export function globalCellAt(color: Color, progress: number): number {
+  return (((START_OFFSETS[color] + progress) % TRACK_LENGTH) + TRACK_LENGTH) % TRACK_LENGTH;
+}
+
+/** Case de la piste commune où se trouve un pion (y compris derrière son départ), ou null. */
+export function pawnTrackCell(color: Color, pawn: PawnState): number | null {
+  if (pawn.lane != null) return null;
+  if (pawn.behind != null && pawn.behind > 0) return globalCellAt(color, -pawn.behind);
+  if (pawn.pos < 0 || pawn.pos > 50) return null;
+  return globalCell(color, pawn.pos);
 }
 
 function isBlockadeEnabled(state: GameState): boolean {
@@ -162,9 +181,7 @@ function hasBarrage(state: GameState, mover: PlayerState, cell: number): boolean
   for (const other of state.players) {
     if (sameSide(mover, other)) continue;
     for (const pawn of other.pawns) {
-      if (pawn.lane != null) continue;
-      if (pawn.pos < 0 || pawn.pos > 50) continue;
-      if (globalCell(other.color, pawn.pos) !== cell) continue;
+      if (pawnTrackCell(other.color, pawn) !== cell) continue;
       const count = (counts.get(other.color) ?? 0) + 1;
       counts.set(other.color, count);
       if (count >= 2) return true;
@@ -184,9 +201,7 @@ function africanTrackCapturesAtCell(state: GameState, mover: PlayerState, cell: 
   for (const other of state.players) {
     if (sameSide(mover, other)) continue;
     for (const pawn of other.pawns) {
-      if (pawn.lane != null) continue;
-      if (pawn.pos < 0 || pawn.pos > 50) continue;
-      if (globalCell(other.color, pawn.pos) !== cell) continue;
+      if (pawnTrackCell(other.color, pawn) !== cell) continue;
       const list = byColor.get(other.color) ?? [];
       list.push({ color: other.color, pawnId: pawn.id });
       byColor.set(other.color, list);
@@ -220,10 +235,7 @@ export function getCapturesAt(
     const captures: CaptureRef[] = [];
     for (const other of state.players) {
       if (sameSide(mover, other)) continue;
-      const onCell = other.pawns.filter((pawn) => {
-        if (pawn.pos < 0 || pawn.pos > 50) return false;
-        return globalCell(other.color, pawn.pos) === cell;
-      });
+      const onCell = other.pawns.filter((pawn) => pawnTrackCell(other.color, pawn) === cell);
       // Deux pions de même couleur (ou plus) sont protégés.
       if (onCell.length === 1) {
         captures.push({ color: other.color, pawnId: onCell[0]!.id });
@@ -233,7 +245,10 @@ export function getCapturesAt(
   }
 
   // Règles africaines : capture partout, y compris sur les cases sûres.
-  if (to < 0) return [];
+  if (to < 0) {
+    // Progression négative : case située derrière la case de départ (capture rapide).
+    return africanTrackCapturesAtCell(state, mover, globalCellAt(moverColor, to));
+  }
 
   if (to >= 51 && to <= 55) {
     const lane = laneColor ?? moverColor;
@@ -280,7 +295,7 @@ function buildClassicMove(state: GameState, player: PlayerState, pawn: PawnState
       pawnId: pawn.id,
       from: -1,
       to: 0,
-      path: [-1, 0],
+      path: [BASE_PATH_POSITION, 0],
       captures: getCapturesAt(state, player, 0),
       finished: false,
       entered: true,
@@ -349,6 +364,8 @@ function africanMovesForPawn(state: GameState, player: PlayerState, pawn: PawnSt
   // il ne peut plus être choisi pour le dé restant (un autre pion doit jouer ce dé).
   if (state.singleDiePawn != null && pawn.id === state.singleDiePawn) return moves;
 
+  const behind = pawn.behind != null && pawn.behind > 0 ? pawn.behind : 0;
+
   for (const opt of options) {
     const steps = opt.total;
 
@@ -364,7 +381,7 @@ function africanMovesForPawn(state: GameState, player: PlayerState, pawn: PawnSt
         pawnId: pawn.id,
         from: -1,
         to,
-        path: [-1, 0],
+        path: [BASE_PATH_POSITION, 0],
         captures: getCapturesAt(state, player, to, color, null),
         finished: false,
         entered: true,
@@ -377,7 +394,7 @@ function africanMovesForPawn(state: GameState, player: PlayerState, pawn: PawnSt
     }
 
     // 2) Pion dans son propre couloir final : avance exacte, jamais de recul.
-    if (pawn.pos >= HOME_LANE_START && pawn.pos < FINISH_POSITION) {
+    if (behind === 0 && pawn.pos >= HOME_LANE_START && pawn.pos < FINISH_POSITION) {
       const to = pawn.pos + steps;
       if (to > FINISH_POSITION) continue;
       const path: number[] = [];
@@ -401,31 +418,32 @@ function africanMovesForPawn(state: GameState, player: PlayerState, pawn: PawnSt
       continue;
     }
 
-    // 3) Pion sur la piste commune (0..50).
+    // 3) Pion sur la piste commune. Progression signée : négative = cases derrière
+    //    la case de départ (après une capture rapide), 0..50 = piste normale.
+    const progress = behind > 0 ? -behind : pawn.pos;
     const trackPathBlocked = (from: number, to: number): boolean => {
       for (let p = from; p <= to; p += 1) {
-        const cell = globalCell(color, p);
-        if (cell === null || hasBarrage(state, player, cell)) return true;
+        if (hasBarrage(state, player, globalCellAt(color, p))) return true;
       }
       return false;
     };
 
     // 3a) Avance sur la piste, puis couloir propre et arrivée.
-    const forwardTo = pawn.pos + steps;
+    const forwardTo = progress + steps;
     if (forwardTo <= FINISH_POSITION) {
       const lastTrack = Math.min(50, forwardTo);
-      const blockedTrack = lastTrack > pawn.pos ? trackPathBlocked(pawn.pos + 1, lastTrack) : false;
+      const blockedTrack = lastTrack > progress ? trackPathBlocked(progress + 1, lastTrack) : false;
       if (!blockedTrack) {
         const to = forwardTo;
         const finished = to === FINISH_POSITION;
-        const captures = to === FINISH_POSITION ? [] : getCapturesAt(state, player, to, color, to > 50 ? color : null);
+        const captures = finished ? [] : getCapturesAt(state, player, to, color, to > 50 ? color : null);
         const path: number[] = [];
-        for (let p = pawn.pos; p <= forwardTo; p += 1) path.push(p);
+        for (let p = progress; p <= forwardTo; p += 1) path.push(p);
         moves.push({
           id: africanMoveId('move', pawn.id, opt.mask, false, null, to),
           color,
           pawnId: pawn.id,
-          from: pawn.pos,
+          from: progress,
           to,
           path,
           captures,
@@ -443,23 +461,23 @@ function africanMovesForPawn(state: GameState, player: PlayerState, pawn: PawnSt
     for (const laneColor of COLORS) {
       if (laneColor === color) continue;
       const entry = entryProgress(color, laneColor);
-      if (entry > 50 || pawn.pos > entry) continue;
-      const dist = entry - pawn.pos;
+      if (entry > 50 || progress > entry) continue;
+      const dist = entry - progress;
       if (steps <= dist) continue;
       const k = steps - dist;
       if (k < 1 || k > 5) continue;
       const lanePos = 50 + k;
-      if (trackPathBlocked(pawn.pos + 1, entry)) continue;
+      if (trackPathBlocked(progress + 1, entry)) continue;
       const captures = getCapturesAt(state, player, lanePos, color, laneColor);
       if (captures.length === 0) continue; // on n'entre que pour capturer
       const path: number[] = [];
-      for (let p = pawn.pos; p <= entry; p += 1) path.push(p);
+      for (let p = progress; p <= entry; p += 1) path.push(p);
       for (let j = 1; j <= k; j += 1) path.push(50 + j);
       moves.push({
         id: africanMoveId('move', pawn.id, opt.mask, false, laneColor, lanePos),
         color,
         pawnId: pawn.id,
-        from: pawn.pos,
+        from: progress,
         to: lanePos,
         path,
         captures,
@@ -473,25 +491,25 @@ function africanMovesForPawn(state: GameState, player: PlayerState, pawn: PawnSt
     }
 
     // 3c) Capture rapide par derrière : un pion posé sur sa case de départ (sorti
-    //     avec un 6, dans ce lancer ou avant) peut reculer de la valeur d'un dé,
-    //     même derrière sa case de départ. Le pion adverse retourne à sa base et
-    //     le pion qui a capturé va directement à l'arrivée.
-    if (pawn.pos === 0 && opt.values.length === 1) {
+    //     avec un 6, dans ce lancer ou avant) recule de la valeur d'un dé pour
+    //     capturer un adversaire placé exactement derrière le départ. Le pion
+    //     adverse retourne à sa base ; le pion qui a capturé reste sur la case
+    //     de capture (derrière son départ) puis continue son parcours normal.
+    if (behind === 0 && pawn.pos === 0 && opt.values.length === 1) {
       const cell = trackCellBehindStart(color, steps);
       const captures = africanTrackCapturesAtCell(state, player, cell);
       if (captures.length > 0) {
         const path: number[] = [0];
         for (let p = -1; p >= -steps; p -= 1) path.push(p);
-        path.push(FINISH_POSITION);
         moves.push({
-          id: africanMoveId('move', pawn.id, opt.mask, true, null, FINISH_POSITION),
+          id: africanMoveId('move', pawn.id, opt.mask, true, null, -steps),
           color,
           pawnId: pawn.id,
           from: 0,
-          to: FINISH_POSITION,
+          to: -steps,
           path,
           captures,
-          finished: true,
+          finished: false,
           entered: false,
           diceMask: opt.mask,
           kind: 'move',
@@ -504,37 +522,39 @@ function africanMovesForPawn(state: GameState, player: PlayerState, pawn: PawnSt
 
     // 3d) Recul d'une valeur de dé (ou de la somme), uniquement pour capturer.
     //     Le pion ne repasse jamais derrière sa case de départ (progression 0).
-    const backTo = pawn.pos - steps;
-    if (backTo >= 0) {
-      let blocked = false;
-      for (let p = backTo; p < pawn.pos; p += 1) {
-        const cell = globalCell(color, p);
-        if (cell === null || hasBarrage(state, player, cell)) {
-          blocked = true;
-          break;
+    if (behind === 0) {
+      const backTo = pawn.pos - steps;
+      if (backTo >= 0) {
+        let blocked = false;
+        for (let p = backTo; p < pawn.pos; p += 1) {
+          const cell = globalCell(color, p);
+          if (cell === null || hasBarrage(state, player, cell)) {
+            blocked = true;
+            break;
+          }
         }
-      }
-      if (!blocked) {
-        const captures = getCapturesAt(state, player, backTo, color, null);
-        if (captures.length > 0) {
-          const path: number[] = [];
-          for (let p = pawn.pos; p >= backTo; p -= 1) path.push(p);
-          const to = backTo;
-          moves.push({
-            id: africanMoveId('move', pawn.id, opt.mask, true, null, to),
-            color,
-            pawnId: pawn.id,
-            from: pawn.pos,
-            to,
-            path,
-            captures,
-            finished: false,
-            entered: false,
-            diceMask: opt.mask,
-            kind: 'move',
-            backward: true,
-            laneTarget: null,
-          });
+        if (!blocked) {
+          const captures = getCapturesAt(state, player, backTo, color, null);
+          if (captures.length > 0) {
+            const path: number[] = [];
+            for (let p = pawn.pos; p >= backTo; p -= 1) path.push(p);
+            const to = backTo;
+            moves.push({
+              id: africanMoveId('move', pawn.id, opt.mask, true, null, to),
+              color,
+              pawnId: pawn.id,
+              from: pawn.pos,
+              to,
+              path,
+              captures,
+              finished: false,
+              entered: false,
+              diceMask: opt.mask,
+              kind: 'move',
+              backward: true,
+              laneTarget: null,
+            });
+          }
         }
       }
     }
@@ -572,7 +592,26 @@ function buildAfricanMoves(state: GameState, player: PlayerState, values: number
       });
     }
   }
-  return moves;
+  if (values.length < 2) return moves;
+
+  // Les deux dés doivent toujours être joués. Un coup qui n'en joue qu'un (dé seul,
+  // capture avec un seul dé…) n'est proposé que si le dé restant peut ensuite être
+  // joué : par un autre pion, ou par le pion qui vient de sortir de base avec un 6.
+  // Sinon, seul le total des deux dés est proposé. Si aucun coup n'utilise les deux
+  // dés (ex. arrivée exacte avec un seul dé), les dés séparés restent proposés.
+  const hasBothDice = moves.some((move) => move.diceMask === 3);
+  const playableSingles = new Set<LegalMove>();
+  for (const move of moves) {
+    if (move.diceMask !== 3 && hasRemainingDieContinuation(state, move)) playableSingles.add(move);
+  }
+  if (!hasBothDice && playableSingles.size === 0) return moves;
+  return moves.filter((move) => move.diceMask === 3 || playableSingles.has(move));
+}
+
+/** Vrai si, après ce coup à un seul dé, le dé restant peut encore être joué. */
+function hasRemainingDieContinuation(state: GameState, move: LegalMove): boolean {
+  const after = applyAfricanMove(state, move).state;
+  return after.turn === state.turn && after.phase === 'move' && (after.diceValues?.length ?? 0) > 0;
 }
 
 /* -------------------------------------------------------------------------- */
@@ -785,6 +824,7 @@ function applyAfricanMove(previous: GameState, move: LegalMove): MoveResult {
   if (move.kind === 'free') {
     const oldLane = pawn.lane ?? null;
     pawn.lane = null;
+    pawn.behind = null;
     pawn.pos = move.to;
     state.dice = null;
     state.diceValues = null;
@@ -814,7 +854,15 @@ function applyAfricanMove(previous: GameState, move: LegalMove): MoveResult {
   }
 
   pawn.lane = move.laneTarget ?? null;
-  pawn.pos = move.to;
+  if (move.to < 0) {
+    // Capture rapide : le pion reste sur la case derrière son départ et reprend
+    // ensuite son parcours normal.
+    pawn.pos = 0;
+    pawn.behind = -move.to;
+  } else {
+    pawn.pos = move.to;
+    pawn.behind = null;
+  }
   if (move.finished) mover.pawnsFinished += 1;
 
   for (const capture of move.captures) {
@@ -823,6 +871,7 @@ function applyAfricanMove(previous: GameState, move: LegalMove): MoveResult {
     if (victim && victimPawn && victimPawn.pos !== -1) {
       victimPawn.pos = -1;
       victimPawn.lane = null;
+      victimPawn.behind = null;
       victim.pawnsLost += 1;
       mover.captures += 1;
     }
@@ -967,6 +1016,7 @@ export function applyMove(previous: GameState, color: Color, pawnId: number, mov
     const victimPawn = victim?.pawns[capture.pawnId];
     if (victim && victimPawn && victimPawn.pos !== -1) {
       victimPawn.pos = -1;
+      victimPawn.behind = null;
       victim.pawnsLost += 1;
       mover.captures += 1;
     }
