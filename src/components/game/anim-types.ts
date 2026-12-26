@@ -25,8 +25,10 @@ export interface MoveAnim {
   captures: CaptureRef[];
   finished: boolean;
   entered: boolean;
-  /** Règles africaines : base adverse d'où sort le pion récupéré. */
+  /** Règles africaines : base adverse d'où revient le pion récupéré. */
   capturedFrom?: Color | null;
+  /** Récupération : le pion vole de la base adverse vers sa propre base. */
+  recovered?: boolean;
   start: number;
   stepDuration: number;
   landingAt: number;

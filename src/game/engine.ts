@@ -364,9 +364,31 @@ function africanMovesForPawn(state: GameState, player: PlayerState, pawn: PawnSt
   for (const opt of options) {
     const steps = opt.total;
 
-    // 1) Sortie de base : il faut un 6 sur un seul dé.
+    // 1) Base : sortie sur la piste, ou récupération d'un pion retenu chez l'adversaire.
     if (pawn.pos === -1) {
       if (opt.values.length !== 1 || opt.values[0] !== 6) continue;
+      if (pawn.capturedBy != null) {
+        // Règle 6 : un 6 sur un seul dé récupère le pion capturé. Il revient dans sa
+        // propre base (pas sur la piste) ; il faudra un autre 6 pour sortir.
+        moves.push({
+          id: africanMoveId('move', pawn.id, opt.mask, false, null, -1),
+          color,
+          pawnId: pawn.id,
+          from: -1,
+          to: -1,
+          path: [BASE_PATH_POSITION, BASE_PATH_POSITION],
+          captures: [],
+          finished: false,
+          entered: false,
+          diceMask: opt.mask,
+          kind: 'move',
+          backward: false,
+          laneTarget: null,
+          capturedFrom: pawn.capturedBy,
+          recovered: true,
+        });
+        continue;
+      }
       const to = 0;
       const cell = globalCell(color, 0);
       if (cell !== null && hasBarrage(state, player, cell)) continue;
@@ -384,7 +406,6 @@ function africanMovesForPawn(state: GameState, player: PlayerState, pawn: PawnSt
         kind: 'move',
         backward: false,
         laneTarget: null,
-        capturedFrom: pawn.capturedBy ?? null,
       });
       continue;
     }
@@ -818,9 +839,13 @@ function applyAfricanMove(previous: GameState, move: LegalMove): MoveResult {
   }
 
   pawn.lane = move.laneTarget ?? null;
-  // Un pion récupéré dans la base adverse (avec un 6) redevient libre.
+  // Pion récupéré (6) ou sorti : il n'est plus retenu dans la base adverse.
   if (move.from === -1) pawn.capturedBy = null;
-  if (move.to < 0) {
+  if (move.recovered) {
+    // Récupération : le pion reste dans sa propre base (pos -1).
+    pawn.pos = -1;
+    pawn.behind = null;
+  } else if (move.to < 0) {
     // Capture rapide : le pion reste sur la case derrière son départ et reprend
     // ensuite son parcours normal.
     pawn.pos = 0;
@@ -872,6 +897,7 @@ function applyAfricanMove(previous: GameState, move: LegalMove): MoveResult {
     lane: move.laneTarget ?? null,
     kind: 'move',
     capturedFrom: move.capturedFrom ?? null,
+    ...(move.recovered ? { recovered: true } : {}),
   });
   for (const capture of move.captures) {
     pushEvent(state, {

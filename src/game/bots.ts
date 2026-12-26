@@ -68,6 +68,10 @@ export function scoreMove(state: GameState, move: LegalMove, difficulty: BotDiff
     // Libérer un pion bloqué dans un couloir adverse est toujours utile.
     return 70 + rng() * 6;
   }
+  if (move.recovered) {
+    // Récupérer un pion retenu dans la base adverse : il revient dans sa propre base.
+    return 75 + rng() * 6;
+  }
 
   let score = 0;
 
@@ -82,7 +86,6 @@ export function scoreMove(state: GameState, move: LegalMove, difficulty: BotDiff
   }
   if (move.finished) score += difficulty === 'hard' ? 150 : 110;
   if (move.entered) score += difficulty === 'hard' ? 42 : 50;
-  if (move.capturedFrom != null) score += 25; // récupérer un pion retenu dans la base adverse
   if (move.laneTarget != null) {
     // Règles africaines : entrer dans un couloir adverse capture mais bloque le pion.
     score -= difficulty === 'hard' ? 30 : 15;

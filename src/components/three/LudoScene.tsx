@@ -205,10 +205,18 @@ function movePoint(color: Color, pos: number, pawnId: number, lane?: Color | nul
 
 function MovingPawn({ anim, skin, reducedMotion }: { anim: MoveAnim; skin: PionSkin; reducedMotion: boolean }) {
   const ref = useRef<THREE.Group>(null);
-  const points = useMemo(
-    () => anim.path.map((pos) => movePoint(anim.color, pos, anim.pawnId, anim.lane ?? null, anim.capturedFrom ?? null)),
-    [anim],
-  );
+  const points = useMemo<Array<[number, number, number]>>(() => {
+    if (anim.recovered) {
+      // Récupération : de la base adverse vers sa propre base.
+      const [sx, sz] = baseSlot(anim.capturedFrom ?? anim.color, anim.pawnId);
+      const [ex, ez] = baseSlot(anim.color, anim.pawnId);
+      return [
+        [sx, BASE_Y, sz],
+        [ex, BASE_Y, ez],
+      ];
+    }
+    return anim.path.map((pos) => movePoint(anim.color, pos, anim.pawnId, anim.lane ?? null, anim.capturedFrom ?? null));
+  }, [anim]);
 
   useFrame(() => {
     const group = ref.current;
@@ -230,7 +238,7 @@ function MovingPawn({ anim, skin, reducedMotion }: { anim: MoveAnim; skin: PionS
       const frac = Math.max(0, Math.min(1, rawFrac));
       const a = points[index]!;
       const b = points[index + 1]!;
-      const hop = anim.entered && index === 0 ? 0.72 : 0.36;
+      const hop = (anim.entered || anim.recovered) && index === 0 ? 0.72 : 0.36;
       const arc = Math.sin(frac * Math.PI);
       group.position.set(
         a[0] + (b[0] - a[0]) * frac,

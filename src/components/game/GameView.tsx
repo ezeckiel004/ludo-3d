@@ -149,7 +149,7 @@ function moveLabel(move: LegalMove, values: number[]): { action: string; hint: s
   else if (move.quickCapture) action = `Capture rapide · recul de ${steps} — capture`;
   else if (move.backward) action = `Recul de ${steps} — capture`;
   else if (move.laneTarget != null) action = `Couloir ${COLOR_NAMES[move.laneTarget]} — capture`;
-  else if (move.entered && move.capturedFrom != null) action = 'Récupérer le pion capturé (6)';
+  else if (move.recovered) action = 'Récupérer le pion capturé (6) → base';
   else if (move.entered) action = `Sortie de base (${steps})`;
   else if (move.finished) action = `Avancer de ${steps} — arrivée`;
   else action = `Avancer de ${steps}${move.captures.length > 0 ? ' — capture' : ''}`;

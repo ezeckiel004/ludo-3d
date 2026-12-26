@@ -78,8 +78,10 @@ export interface LegalMove {
   laneTarget: Color | null;
   /** Recul qui franchit la case de départ : le pion reste sur la case derrière son départ. */
   quickCapture?: boolean;
-  /** Règles africaines : base adverse d'où sort le pion capturé, récupéré avec un 6. */
+  /** Règles africaines : base adverse où le pion capturé est retenu avant sa récupération. */
   capturedFrom?: Color | null;
+  /** Récupération d'un pion retenu : avec un 6, il revient dans sa propre base (reste en base). */
+  recovered?: boolean;
 }
 
 export type GameEvent =
@@ -102,6 +104,7 @@ export type GameEvent =
       lane?: Color | null;
       kind?: MoveKind;
       capturedFrom?: Color | null;
+      recovered?: boolean;
     }
   | { seq: number; type: 'capture'; color: Color; pawnId: number; byColor: Color; byPawnId: number }
   | { seq: number; type: 'finish'; color: Color; pawnId: number }

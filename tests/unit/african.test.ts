@@ -662,32 +662,56 @@ describe('règle 6 — un pion capturé est retenu dans la base du captureur', (
     expect(state.turn).toBe(1); // pas de bonus de capture en règles africaines
   });
 
-  it('sans 6, le pion retenu ne peut pas être récupéré ; avec un 6 il sort sur sa propre case de départ', () => {
+  /** Rouge capture le pion vert : le pion vert est retenu dans la base rouge, au tour du vert. */
+  function capturedGreen(): GameState {
     let state = game();
     state = place(state, 0, [10, 56, 56, 56]);
-    state = place(state, 1, [5, -1, -1, -1]);
+    state = place(state, 1, [5, 20, -1, -1]);
     state = roll(state, 5, 3);
     state = applyMove(state, 0, 0, findMove(state, 0, (m) => !m.backward && m.to === 18)!.id).state;
-    state = withTurn(state, 1);
+    return withTurn(state, 1);
+  }
+
+  it('sans 6, le pion retenu ne peut pas être récupéré ; avec un 6 il revient dans sa base, pas sur la piste', () => {
+    let state = capturedGreen();
 
     // Lancer sans 6 : le pion retenu ne bouge pas.
     const noSix = roll(state, 3, 2);
-    expect(noSix.events.some((e) => e.type === 'no_move')).toBe(true);
+    expect(getLegalMoves(noSix).some((m) => m.pawnId === 0)).toBe(false);
     expect(noSix.players[1]!.pawns[0]!.pos).toBe(-1);
 
-    // Lancer avec un 6 : le pion retenu sort sur sa case de départ (progression 0).
+    // Lancer avec un 6 : le pion revient dans sa propre base (pos -1), pas sur la case de départ.
     let withSix = roll(state, 6, 2);
     const release = getLegalMoves(withSix).find((m) => m.pawnId === 0);
     expect(release).toBeTruthy();
-    expect(release!.entered).toBe(true);
+    expect(release!.recovered).toBe(true);
+    expect(release!.entered).toBe(false);
     expect(release!.capturedFrom).toBe(0);
-    expect(release!.to).toBe(0);
+    expect(release!.to).toBe(-1);
     expect(release!.captures).toEqual([]);
     withSix = applyMove(withSix, 1, 0, release!.id).state;
     const freed = withSix.players[1]!.pawns[0]!;
-    expect(freed.pos).toBe(0);
+    expect(freed.pos).toBe(-1);
     expect(freed.capturedBy).toBeNull();
+    expect(freed.lane).toBeNull();
+    expect(freed.behind).toBeNull();
     expect(withSix.players[1]!.pawnsFinished).toBe(0);
+    // Le pion récupéré ne joue pas le dé restant (2) : seul le pion déjà sur la piste le joue.
+    expect(getLegalMoves(withSix).some((m) => m.pawnId === 0)).toBe(false);
+    expect(getLegalMoves(withSix).some((m) => m.pawnId === 1)).toBe(true);
+  });
+
+  it('après récupération, un autre 6 est nécessaire pour sortir de sa base sur la piste', () => {
+    let state = capturedGreen();
+    state = roll(state, 6, 6);
+    const release = getLegalMoves(state).find((m) => m.pawnId === 0 && m.recovered)!;
+    expect(release).toBeTruthy();
+    state = applyMove(state, 1, 0, release.id).state;
+    const freed = state.players[1]!.pawns[0]!;
+    expect(freed.pos).toBe(-1);
+    expect(freed.capturedBy).toBeNull();
+    // Le second 6 du lancer ne sert pas au pion tout juste récupéré (règle 4).
+    expect(getLegalMoves(state).some((m) => m.pawnId === 0)).toBe(false);
   });
 
   it('la somme 6 sans dé à 6 ne récupère pas un pion retenu', () => {

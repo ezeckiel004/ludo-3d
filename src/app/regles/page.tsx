@@ -60,7 +60,7 @@ const AFRICAN_RULES: Array<{ n: number; title: string; text: string; icon?: Reac
   {
     n: 6,
     title: 'Capture',
-    text: 'Un pion capturé ne retourne pas dans sa propre base : il est retenu dans la base de l’adversaire qui l’a capturé. Pour le récupérer, il faut faire un 6 sur un dé : le pion sort alors sur sa propre case de départ. Une capture ne donne pas de lancer bonus dans ce mode : seul le double 6 fait rejouer.',
+    text: 'Un pion capturé ne retourne pas dans sa propre base : il est retenu dans la base de l’adversaire qui l’a capturé. Pour le récupérer, il faut faire un 6 sur un dé : le pion revient alors dans sa propre base, pas sur la piste. Il faut ensuite un autre 6 pour le sortir de la base sur sa case de départ. Une capture ne donne pas de lancer bonus dans ce mode : seul le double 6 fait rejouer.',
   },
   {
     n: 7,
